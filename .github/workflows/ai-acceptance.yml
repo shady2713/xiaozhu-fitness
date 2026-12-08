@@ -1,0 +1,532 @@
+name: AI Acceptance
+
+permissions: {}
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to re-verify
+        required: true
+        type: number
+
+concurrency:
+  group: ai-acceptance-${{ github.event.workflow_run.head_branch || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: preflight-guard
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      eligible: ${{ steps.guard.outputs.eligible }}
+      pr_number: ${{ steps.guard.outputs.pr_number }}
+      issue_number: ${{ steps.guard.outputs.issue_number }}
+      base_sha: ${{ steps.guard.outputs.base_sha }}
+      head_sha: ${{ steps.guard.outputs.head_sha }}
+      head_ref: ${{ steps.guard.outputs.head_ref }}
+    steps:
+      - name: Enforce public-repo anti-hijack guards
+        id: guard
+        uses: actions/github-script@v7
+        env:
+          INPUT_PR_NUMBER: ${{ github.event.inputs.pr_number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let prNumber = Number(process.env.INPUT_PR_NUMBER || 0);
+
+            if (context.eventName === 'workflow_run') {
+              const wr = context.payload.workflow_run;
+              if (!wr || wr.event !== 'pull_request') {
+                core.info(`Skipping workflow_run for non-PR event: ${wr?.event}`);
+                core.setOutput('eligible', 'false');
+                return;
+              }
+              if (wr.head_repository?.full_name !== `${owner}/${repo}`) {
+                core.info(`Skipping external fork workflow_run from ${wr.head_repository?.full_name}`);
+                core.setOutput('eligible', 'false');
+                return;
+              }
+              prNumber = Number(wr.pull_requests?.[0]?.number || 0);
+              if (!prNumber && wr.head_branch) {
+                const { data: openPrs } = await github.rest.pulls.list({
+                  owner,
+                  repo,
+                  head: `${owner}:${wr.head_branch}`,
+                  state: 'open',
+                  per_page: 10,
+                });
+                const matched = openPrs.find((p) => p.head?.sha === wr.head_sha) || openPrs[0];
+                prNumber = Number(matched?.number || 0);
+              }
+            }
+
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              core.info('No eligible PR number resolved; skipping.');
+              core.setOutput('eligible', 'false');
+              return;
+            }
+
+            const { data: repoData } = await github.rest.repos.get({ owner, repo });
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+
+            const sameRepo = Boolean(pr.head.repo && pr.head.repo.full_name === `${owner}/${repo}`);
+            const isOwnerPr = Boolean(pr.user && pr.user.id === repoData.owner.id);
+            const branchMatch = String(pr.head.ref || '').match(/^ai-task\/issue-(\d+)$/);
+
+            if (!sameRepo || !isOwnerPr || !branchMatch) {
+              core.info(`Skipping PR #${prNumber}: sameRepo=${sameRepo}, isOwnerPr=${isOwnerPr}, ref=${pr.head.ref}`);
+              core.setOutput('eligible', 'false');
+              return;
+            }
+
+            const issueNumber = Number(branchMatch[1]);
+            const { data: issue } = await github.rest.issues.get({
+              owner,
+              repo,
+              issue_number: issueNumber,
+            });
+
+            if (issue.pull_request || issue.state !== 'open' || issue.user?.id !== repoData.owner.id) {
+              core.warning(`Linked issue #${issueNumber} is missing, closed, or not created by repository owner.`);
+              core.setOutput('eligible', 'false');
+              return;
+            }
+
+            core.setOutput('eligible', 'true');
+            core.setOutput('pr_number', String(prNumber));
+            core.setOutput('issue_number', String(issueNumber));
+            core.setOutput('base_sha', pr.base.sha);
+            core.setOutput('head_sha', pr.head.sha);
+            core.setOutput('head_ref', pr.head.ref);
+
+  baseline:
+    name: job1-baseline-ui
+    needs: preflight
+    if: needs.preflight.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout untouched main baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.base_sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install baseline dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm run build
+
+      - name: Extract newly added issue acceptance spec only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+          HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          target="tests/e2e/specs/issue-${ISSUE_NUMBER}.spec.ts"
+          status=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
+            --jq ".[] | select(.filename == \"${target}\") | .status" | head -n 1 || true)
+          if [[ "$status" == "added" ]]; then
+            gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}" --jq '.content' \
+              | tr -d '\n' | base64 -d > "$target"
+            echo "Extracted added spec: $target"
+          else
+            echo "No added spec found at $target (status=${status:-absent})"
+          fi
+
+      - name: Run isolated baseline container and capture before-change evidence
+        env:
+          ACCEPTANCE_PHASE: baseline
+          ACCEPTANCE_BASE_URL: http://127.0.0.1:4173
+          ACCEPTANCE_EVIDENCE_DIR: ${{ runner.temp }}/baseline-evidence
+        run: |
+          set -euo pipefail
+          mkdir -p "$ACCEPTANCE_EVIDENCE_DIR"
+          docker build -t vibecoding-baseline:ci .
+          cid=$(docker run -d --rm \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            -p 127.0.0.1:4173:8080 \
+            vibecoding-baseline:ci)
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          # New feature assertions are expected to fail on baseline; Job 3 enforces exact expected pass/fail mapping.
+          pnpm exec playwright test || true
+
+      - name: Upload baseline evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-baseline-evidence
+          path: ${{ runner.temp }}/baseline-evidence
+          retention-days: 7
+          if-no-files-found: warn
+
+  candidate:
+    name: job2-candidate-ui
+    needs: preflight
+    if: needs.preflight.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout untouched main harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.base_sha }}
+          path: trusted-harness
+          persist-credentials: false
+
+      - name: Checkout PR merge commit (candidate + latest main)
+        id: checkout_candidate
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ needs.preflight.outputs.pr_number }}/merge
+          path: candidate-src
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run candidate quality gates and build static dist
+        id: candidate_build
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout_candidate.outcome }}
+          EVIDENCE_DIR: ${{ runner.temp }}/candidate-evidence
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+
+          if [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+            printf '{"hygienePassed":false,"mergeConflict":true,"buildPassed":false}\n' > "$EVIDENCE_DIR/candidate-meta.json"
+            exit 0
+          fi
+
+          hygiene=true
+          build=true
+          pushd candidate-src >/dev/null
+          pnpm install --frozen-lockfile || hygiene=false
+          if [[ "$hygiene" == "true" ]]; then
+            pnpm run quality:gates || hygiene=false
+          fi
+          if [[ ! -d dist ]]; then
+            pnpm run build || build=false
+          fi
+          popd >/dev/null
+
+          printf '{"hygienePassed":%s,"mergeConflict":false,"buildPassed":%s}\n' "$hygiene" "$build" > "$EVIDENCE_DIR/candidate-meta.json"
+
+      - name: Run isolated candidate container with trusted host Playwright harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+          HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+          ACCEPTANCE_PHASE: candidate
+          ACCEPTANCE_BASE_URL: http://127.0.0.1:4173
+          ACCEPTANCE_EVIDENCE_DIR: ${{ runner.temp }}/candidate-evidence
+        run: |
+          set -euo pipefail
+          if [[ ! -d candidate-src/dist ]]; then
+            echo "Candidate dist missing; skipping browser phase."
+            exit 0
+          fi
+
+          # Build unprivileged read-only Nginx image from trusted Dockerfile + candidate static dist only.
+          stage_dir="$RUNNER_TEMP/candidate-image-ctx"
+          mkdir -p "$stage_dir"
+          cp trusted-harness/Dockerfile trusted-harness/nginx.conf "$stage_dir/"
+          cp -r candidate-src/dist "$stage_dir/dist"
+          docker build -t vibecoding-candidate:ci "$stage_dir"
+
+          # Prepare trusted host Playwright harness and extract ONLY the added issue spec.
+          pushd trusted-harness >/dev/null
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+          target="tests/e2e/specs/issue-${ISSUE_NUMBER}.spec.ts"
+          status=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
+            --jq ".[] | select(.filename == \"${target}\") | .status" | head -n 1 || true)
+          if [[ "$status" == "added" ]]; then
+            gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}" --jq '.content' \
+              | tr -d '\n' | base64 -d > "$target"
+          fi
+
+          cid=$(docker run -d --rm \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            -p 127.0.0.1:4173:8080 \
+            vibecoding-candidate:ci)
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          pnpm exec playwright test || true
+          popd >/dev/null
+
+      - name: Upload candidate evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-candidate-evidence
+          path: ${{ runner.temp }}/candidate-evidence
+          retention-days: 7
+          if-no-files-found: warn
+
+  verify-and-report:
+    name: job3-verify-and-sign
+    needs: [preflight, baseline, candidate]
+    if: always() && needs.preflight.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    environment: acceptance-signer
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Validate Verification App secrets
+        env:
+          APP_ID: ${{ secrets.VERIFICATION_APP_ID }}
+          APP_KEY: ${{ secrets.VERIFICATION_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$APP_ID" || -z "$APP_KEY" ]]; then
+            echo "::error::Missing VERIFICATION_APP_ID or VERIFICATION_APP_PRIVATE_KEY in environment 'acceptance-signer'. See README.md to configure the free Verification App."
+            exit 1
+          fi
+
+      - name: Mint Verification App token
+        id: app_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.VERIFICATION_APP_ID }}
+          private-key: ${{ secrets.VERIFICATION_APP_PRIVATE_KEY }}
+
+      - name: Checkout untouched main evaluator scripts only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.base_sha }}
+          sparse-checkout: scripts/pipeline
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download baseline and candidate artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Fetch authoritative owner Issue and PR diff via GitHub API
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/eval-in" "$RUNNER_TEMP/eval-out"
+          gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" > "$RUNNER_TEMP/eval-in/issue.json"
+          gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files" \
+            | node -e "const pages = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); process.stdout.write(JSON.stringify(pages.flat()));" \
+            > "$RUNNER_TEMP/eval-in/pr-files.json"
+
+      - name: Evaluate all 5 V2.2 hard acceptance criteria
+        env:
+          INPUT_ISSUE_JSON: ${{ runner.temp }}/eval-in/issue.json
+          INPUT_PR_FILES_JSON: ${{ runner.temp }}/eval-in/pr-files.json
+          INPUT_BASELINE_DIR: ${{ runner.temp }}/artifacts/ai-baseline-evidence
+          INPUT_CANDIDATE_DIR: ${{ runner.temp }}/artifacts/ai-candidate-evidence
+          OUTPUT_DIR: ${{ runner.temp }}/eval-out
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+          PR_HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+          PR_BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/pipeline/evaluate-acceptance.mjs
+
+      - name: Sign trusted-acceptance Check Run and update PR / Issue state
+        id: sign
+        uses: actions/github-script@v7
+        env:
+          EVAL_OUT: ${{ runner.temp }}/eval-out
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+          PR_HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+        with:
+          github-token: ${{ steps.app_token.outputs.token }}
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { owner, repo } = context.repo;
+            const prNumber = Number(process.env.PR_NUMBER);
+            const issueNumber = Number(process.env.ISSUE_NUMBER);
+            const headSha = process.env.PR_HEAD_SHA;
+
+            const verdict = JSON.parse(fs.readFileSync(path.join(process.env.EVAL_OUT, 'verdict.json'), 'utf8'));
+            const summary = fs.readFileSync(path.join(process.env.EVAL_OUT, 'summary.md'), 'utf8');
+
+            await github.rest.checks.create({
+              owner,
+              repo,
+              name: 'trusted-acceptance',
+              head_sha: headSha,
+              status: 'completed',
+              conclusion: verdict.passed ? 'success' : 'failure',
+              output: {
+                title: verdict.passed
+                  ? 'All 5 V2.2 acceptance gates passed'
+                  : `Acceptance blocked (${verdict.reasons.length} issue(s))`,
+                summary,
+              },
+            });
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            const marker = '<!-- ai-acceptance-summary -->';
+            const existing = comments.find((c) => (c.body || '').includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body: summary,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body: summary,
+              });
+            }
+
+            const { data: issue } = await github.rest.issues.get({
+              owner,
+              repo,
+              issue_number: issueNumber,
+            });
+            const currentLabels = new Set((issue.labels || []).map((l) => (typeof l === 'string' ? l : l.name)));
+            const removeLabel = async (name) => {
+              if (currentLabels.has(name)) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: issueNumber, name }).catch(() => {});
+              }
+            };
+
+            if (verdict.passed) {
+              await removeLabel('ai:ready');
+              await removeLabel('ai:in-progress');
+              await removeLabel('ai:rework');
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                labels: ['ai:in-review'],
+              });
+              core.setOutput('verdict_passed', 'true');
+            } else {
+              const { data: checkRuns } = await github.rest.checks.listForRef({
+                owner,
+                repo,
+                ref: headSha,
+                check_name: 'trusted-acceptance',
+              });
+              const { data: prCommits } = await github.rest.pulls.listCommits({
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              });
+              const failureCount = Math.max(
+                1,
+                (checkRuns.check_runs || []).filter((r) => r.conclusion === 'failure').length,
+              );
+              const hitBudget = prCommits.length >= 3 || failureCount >= 3;
+
+              await removeLabel('ai:ready');
+              await removeLabel('ai:in-progress');
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                labels: hitBudget ? ['ai:blocked', 'ai:retro'] : ['ai:rework'],
+              });
+
+              core.setOutput('verdict_passed', 'false');
+              core.setFailed(`AI acceptance failed: ${verdict.reasons.join(' | ')}`);
+            }
+
+      - name: Mark Draft PR Ready for Review
+        if: steps.sign.outputs.verdict_passed == 'true'
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const prNumber = Number(process.env.PR_NUMBER);
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+            if (!pr.draft) {
+              return;
+            }
+            try {
+              await github.graphql(
+                `mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }`,
+                { id: pr.node_id },
+              );
+              core.info(`Marked PR #${prNumber} ready for review.`);
+            } catch (error) {
+              core.warning(`Could not auto-mark PR #${prNumber} ready for review (trusted-acceptance already passed): ${error.message}`);
+            }
