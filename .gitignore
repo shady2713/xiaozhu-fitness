@@ -1,7 +1,21 @@
+# Node & Playwright
 node_modules/
 dist/
 test-results/
 playwright-report/
+
+# Flutter & Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.iml
+.idea/
+.metadata
+
+# Environment & OS
 .env
 .env.*
 !.env.example

@@ -113,7 +113,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.eligible == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -123,6 +123,12 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.base_sha }}
           persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
 
       - uses: pnpm/action-setup@v4
         with:
@@ -135,6 +141,7 @@ jobs:
 
       - name: Install baseline dependencies and Chromium
         run: |
+          flutter pub get
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
           pnpm run build
@@ -221,6 +228,12 @@ jobs:
           path: candidate-src
           persist-credentials: false
 
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -246,7 +259,10 @@ jobs:
           hygiene=true
           build=true
           pushd candidate-src >/dev/null
-          pnpm install --frozen-lockfile || hygiene=false
+          flutter pub get || hygiene=false
+          if [[ "$hygiene" == "true" ]]; then
+            pnpm install --frozen-lockfile || hygiene=false
+          fi
           if [[ "$hygiene" == "true" ]]; then
             pnpm run quality:gates || hygiene=false
           fi

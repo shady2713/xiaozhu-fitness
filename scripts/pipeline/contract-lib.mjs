@@ -13,6 +13,9 @@ const ALWAYS_FORBIDDEN_PATHS = [
   'eslint.config.js',
   'knip.json',
   'tsconfig.json',
+  'pubspec.yaml',
+  'pubspec.lock',
+  'analysis_options.yaml',
 ];
 
 const BLOAT_ADDITIONS_THRESHOLD = 400;
@@ -227,6 +230,8 @@ export function validatePrDiff(prFiles, contract, issueNumber = null) {
 
     const isTestFile =
       filename.startsWith('tests/') ||
+      filename.startsWith('test/') ||
+      /_test\.dart$/.test(filename) ||
       /\.(test|spec)\.(ts|tsx|js|mjs|cjs)$/.test(filename);
     if (isTestFile && status !== 'added') {
       const isExempt = contract.allowedExistingTests.some((rule) =>

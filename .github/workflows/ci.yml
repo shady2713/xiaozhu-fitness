@@ -17,11 +17,17 @@ jobs:
   quality:
     name: quality-and-regression-ui
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
 
       - uses: pnpm/action-setup@v4
         with:
@@ -33,7 +39,9 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          flutter pub get
+          pnpm install --frozen-lockfile
 
       - name: Run static, dead-code, unit, and build gates
         run: pnpm run quality:gates

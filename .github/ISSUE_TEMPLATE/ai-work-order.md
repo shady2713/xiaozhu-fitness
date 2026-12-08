@@ -14,14 +14,14 @@ labels: ai:ready
 - 目标分支：main
 - 前置 PR：无
 - 执行环境建议：云端
-- 允许改动路径：src/todo/、tests/todo/、tests/e2e/specs/issue-<编号>.spec.ts
+- 允许改动路径：lib/features/<模块>/、test/features/<模块>/、tests/e2e/specs/issue-<编号>.spec.ts
 - 允许修改的既有测试：无
-- 禁区：package.json、pnpm-lock.yaml、.github/、tests/e2e/regression/、tests/e2e/helpers/、scripts/pipeline/
-- 模拟夹具（纯假数据，可公开）：todo-mixed@1；todo-done@1
-- UI 验收：必选（真浏览器 Playwright，须产出改前/改后 PNG 截图 + 完整 WebM 录屏 + Trace）
+- 禁区：pubspec.yaml、pubspec.lock、analysis_options.yaml、package.json、pnpm-lock.yaml、.github/、tests/e2e/regression/、tests/e2e/helpers/、scripts/pipeline/
+- 模拟夹具（纯假数据，可公开）：fitness-starter@1；fitness-ready@1
+- UI 验收：必选（真浏览器 Playwright 390×844 手机竖屏，须产出改前/改后 PNG 截图 + 完整 WebM 录屏 + Trace）
 
 ## Web UI 验收标准（须至少含 1 条“改前应为通过”的老功能探针）
 | 编号 | 夹具 | 界面操作 | 预期结果与断言 | 改前应为 | 必留截图 |
 |---|---|---|---|---|---|
-| A1 | todo-mixed@1 | 描述操作步骤 | 描述预期结果与 Console 零报错 | 失败 | A1-baseline.png / A1-candidate.png |
-| A2 | todo-mixed@1 | 老功能回归检查（探针） | 原有行为保持不变，Console 零报错 | 通过 | A2-baseline.png / A2-candidate.png |
+| A1 | fitness-starter@1 | 描述操作步骤 | 描述预期结果与 Console 零报错 | 失败 | A1-baseline.png / A1-candidate.png |
+| A2 | fitness-starter@1 | 老功能回归检查（探针） | 原有行为保持不变，Console 零报错 | 通过 | A2-baseline.png / A2-candidate.png |

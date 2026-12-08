@@ -8,21 +8,21 @@ import {
 
 const VALID_ISSUE_BODY = `
 ## 目标
-待办列表增加“只看未完成”筛选开关。
+首页启动壳新增轻热身状态提示。
 
 ## 契约
 - 版本：1
 - 目标分支：main
-- 允许改动路径：src/todo/、tests/todo/、tests/e2e/specs/issue-12.spec.ts
+- 允许改动路径：lib/features/warmup/、test/features/warmup/、tests/e2e/specs/issue-12.spec.ts
 - 允许修改的既有测试：无
-- 禁区：package.json、.github/、tests/e2e/regression/
+- 禁区：pubspec.yaml、pubspec.lock、package.json、.github/、tests/e2e/regression/
 - UI 验收：必选
 
 ## Web UI 验收标准
 | 编号 | 夹具 | 界面操作 | 预期结果 | 改前应为 | 必留截图 |
 |---|---|---|---|---|---|
-| A1 | todo-mixed@1 | 打开开关 | 仅显示 2 条未完成 | 失败 | A1-baseline.png / A1-candidate.png |
-| A2 | todo-mixed@1 | 不打开开关（老功能探针） | 显示全部 5 条 | 通过 | A2-baseline.png / A2-candidate.png |
+| A1 | fitness-starter@1 | 点击新功能按钮 | 显示轻热身完成状态 | 失败 | A1-baseline.png / A1-candidate.png |
+| A2 | fitness-starter@1 | 检查首页标题（老功能探针） | 显示小主轻健身标题 | 通过 | A2-baseline.png / A2-candidate.png |
 `;
 
 function makePlaywrightJson(specs) {
@@ -57,8 +57,8 @@ test('validatePrDiff blocks forbidden paths, out-of-scope edits, and unexempt ex
 
   const okResult = validatePrDiff(
     [
-      { filename: 'src/todo/TodoApp.vue', status: 'modified', additions: 25, deletions: 4 },
-      { filename: 'tests/todo/filter.test.ts', status: 'added', additions: 30, deletions: 0 },
+      { filename: 'lib/features/warmup/warmup_card.dart', status: 'added', additions: 25, deletions: 0 },
+      { filename: 'test/features/warmup/warmup_card_test.dart', status: 'added', additions: 30, deletions: 0 },
       { filename: 'tests/e2e/specs/issue-12.spec.ts', status: 'added', additions: 40, deletions: 0 },
     ],
     contract,
@@ -69,33 +69,34 @@ test('validatePrDiff blocks forbidden paths, out-of-scope edits, and unexempt ex
   const badResult = validatePrDiff(
     [
       { filename: '.github/workflows/ai-acceptance.yml', status: 'modified', additions: 5, deletions: 1 },
-      { filename: 'tests/todo/todoStore.test.ts', status: 'modified', additions: 2, deletions: 2 },
-      { filename: 'src/App.vue', status: 'modified', additions: 1, deletions: 0 },
+      { filename: 'pubspec.lock', status: 'modified', additions: 4, deletions: 2 },
+      { filename: 'test/features/warmup/existing_test.dart', status: 'modified', additions: 2, deletions: 2 },
+      { filename: 'lib/main.dart', status: 'modified', additions: 1, deletions: 0 },
     ],
     contract,
     12,
   );
   assert.equal(badResult.passed, false);
-  assert.equal(badResult.violations.length, 3);
+  assert.equal(badResult.violations.length, 4);
 });
 
 test('evaluateAcceptance passes when all 5 V2.2 hard criteria succeed and fails on missing screenshot or broken probe', () => {
   const contract = parseWorkOrderContract(VALID_ISSUE_BODY);
   const prFiles = [
-    { filename: 'src/todo/TodoApp.vue', status: 'modified', additions: 20, deletions: 2 },
+    { filename: 'lib/features/warmup/warmup_card.dart', status: 'added', additions: 20, deletions: 0 },
     { filename: 'tests/e2e/specs/issue-12.spec.ts', status: 'added', additions: 35, deletions: 0 },
   ];
 
   const baselinePlaywrightJson = makePlaywrightJson([
-    { file: 'regression/baseline-todo.spec.ts', title: 'REG-1: loads list', passed: true },
-    { file: 'specs/issue-12.spec.ts', title: 'A1: toggle shows 2 pending', passed: false },
-    { file: 'specs/issue-12.spec.ts', title: 'A2: untoggled shows 5 items', passed: true },
+    { file: 'regression/baseline-shell.spec.ts', title: 'REG-1: loads starter shell', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A1: new warmup card renders', passed: false },
+    { file: 'specs/issue-12.spec.ts', title: 'A2: header title remains intact', passed: true },
   ]);
 
   const candidatePlaywrightJson = makePlaywrightJson([
-    { file: 'regression/baseline-todo.spec.ts', title: 'REG-1: loads list', passed: true },
-    { file: 'specs/issue-12.spec.ts', title: 'A1: toggle shows 2 pending', passed: true },
-    { file: 'specs/issue-12.spec.ts', title: 'A2: untoggled shows 5 items', passed: true },
+    { file: 'regression/baseline-shell.spec.ts', title: 'REG-1: loads starter shell', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A1: new warmup card renders', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A2: header title remains intact', passed: true },
   ]);
 
   const baselineFiles = [
@@ -139,9 +140,9 @@ test('evaluateAcceptance passes when all 5 V2.2 hard criteria succeed and fails 
   assert.equal(missingPngVerdict.checks.evidenceComplete, false);
 
   const brokenProbeJson = makePlaywrightJson([
-    { file: 'regression/baseline-todo.spec.ts', title: 'REG-1: loads list', passed: true },
-    { file: 'specs/issue-12.spec.ts', title: 'A1: toggle shows 2 pending', passed: false },
-    { file: 'specs/issue-12.spec.ts', title: 'A2: untoggled shows 5 items', passed: false },
+    { file: 'regression/baseline-shell.spec.ts', title: 'REG-1: loads starter shell', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A1: new warmup card renders', passed: false },
+    { file: 'specs/issue-12.spec.ts', title: 'A2: header title remains intact', passed: false },
   ]);
   const brokenProbeVerdict = evaluateAcceptance({
     contract,

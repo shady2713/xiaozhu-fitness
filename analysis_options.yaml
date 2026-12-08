@@ -1,0 +1,22 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - dist/**
+    - android/**
+    - ios/**
+    - web/**
+  errors:
+    dead_code: error
+    unused_element: error
+    unused_field: error
+    unused_import: error
+    unused_local_variable: error
+    avoid_print: error
+
+linter:
+  rules:
+    avoid_print: true
+    prefer_single_quotes: true
+    unawaited_futures: true

@@ -18,18 +18,19 @@ export default defineConfig({
   ],
   use: {
     baseURL,
-    viewport: { width: 1280, height: 720 },
+    viewport: { width: 390, height: 844 },
     video: 'on',
     trace: 'on',
     screenshot: 'only-on-failure',
-    actionTimeout: 10_000,
-    navigationTimeout: 15_000,
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
   },
   projects: [
     {
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        viewport: { width: 390, height: 844 },
         ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
       },
     },

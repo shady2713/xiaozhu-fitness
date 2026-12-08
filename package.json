@@ -1,45 +1,31 @@
 {
-  "name": "vibecoding-pipeline",
+  "name": "xiaozhu-fitness",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Public 0-cost AI vibecoding pipeline template (Antigravity Cloud/Local + GitHub Actions 3-stage Web UI acceptance)",
+  "description": "小主轻健身 - Flutter app with V2.2 AI vibecoding pipeline",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
-    "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
-    "typecheck": "vue-tsc --noEmit",
-    "lint": "eslint --max-warnings=0 src tests scripts",
+    "format:check": "dart format --output=none --set-exit-if-changed lib test",
+    "analyze": "flutter analyze --fatal-infos --fatal-warnings",
+    "test:flutter": "flutter test",
+    "build": "node scripts/pipeline/build-web.mjs",
+    "preview": "node scripts/pipeline/serve-web.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings=0 tests scripts playwright.config.ts",
     "deadcode": "knip --no-progress",
-    "test": "vitest run",
     "test:pipeline": "node --test scripts/pipeline/contract-lib.test.mjs",
     "e2e:regression": "playwright test tests/e2e/regression",
     "e2e:all": "playwright test",
-    "quality:gates": "pnpm run typecheck && pnpm run lint && pnpm run deadcode && pnpm run test && pnpm run test:pipeline && pnpm run build"
-  },
-  "dependencies": {
-    "vue": "^3.5.13"
+    "quality:gates": "pnpm run format:check && pnpm run analyze && pnpm run test:flutter && pnpm run typecheck && pnpm run lint && pnpm run deadcode && pnpm run test:pipeline && pnpm run build"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",
     "@playwright/test": "^1.52.0",
     "@types/node": "^22.14.1",
-    "@vitejs/plugin-vue": "^5.2.3",
-    "@vue/test-utils": "^2.4.6",
     "eslint": "^9.24.0",
-    "eslint-plugin-vue": "^10.0.0",
     "globals": "^16.0.0",
-    "happy-dom": "^17.4.4",
     "knip": "^6.51.0",
     "typescript": "^5.8.3",
-    "typescript-eslint": "^8.30.1",
-    "vite": "^6.2.6",
-    "vitest": "^3.1.1",
-    "vue-tsc": "^2.2.8"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
+    "typescript-eslint": "^8.30.1"
   }
 }
