@@ -8,6 +8,23 @@ import '../shared/storage/local_storage.dart';
 
 enum AppTab { today, progress, coach, exercises, profile }
 
+@immutable
+class CoachExerciseContext {
+  const CoachExerciseContext({
+    required this.exerciseId,
+    required this.exerciseName,
+    required this.muscleGroupLabel,
+    required this.equipmentSummary,
+    required this.draftPrompt,
+  });
+
+  final String exerciseId;
+  final String exerciseName;
+  final String muscleGroupLabel;
+  final String equipmentSummary;
+  final String draftPrompt;
+}
+
 class ShellController extends ChangeNotifier {
   ShellController({
     required FitnessShellFixture fixture,
@@ -68,6 +85,7 @@ class ShellController extends ChangeNotifier {
   AppTab _activeTab = AppTab.today;
   int _selectedDayIndex = 2;
   UserProfile _profile;
+  CoachExerciseContext? _coachExerciseContext;
   final List<WeightEntry> _weightHistory;
 
   FitnessShellFixture get fixture => _fixture;
@@ -78,6 +96,7 @@ class ShellController extends ChangeNotifier {
   AppTab get activeTab => _activeTab;
   int get selectedDayIndex => _selectedDayIndex;
   UserProfile get profile => _profile;
+  CoachExerciseContext? get coachExerciseContext => _coachExerciseContext;
   List<WeightEntry> get weightHistory =>
       List<WeightEntry>.unmodifiable(_weightHistory);
 
@@ -99,6 +118,20 @@ class ShellController extends ChangeNotifier {
       return;
     }
     _activeTab = tab;
+    notifyListeners();
+  }
+
+  void openCoachWithExercise(CoachExerciseContext context) {
+    _coachExerciseContext = context;
+    _activeTab = AppTab.coach;
+    notifyListeners();
+  }
+
+  void clearCoachExerciseContext() {
+    if (_coachExerciseContext == null) {
+      return;
+    }
+    _coachExerciseContext = null;
     notifyListeners();
   }
 
@@ -187,6 +220,15 @@ class ShellController extends ChangeNotifier {
         presetId: _profile.avatar.presetId,
       ),
     );
+    _persistProfile();
+    notifyListeners();
+  }
+
+  void updateGender(BodyGender gender) {
+    if (_profile.gender == gender) {
+      return;
+    }
+    _profile = _profile.copyWith(gender: gender);
     _persistProfile();
     notifyListeners();
   }
