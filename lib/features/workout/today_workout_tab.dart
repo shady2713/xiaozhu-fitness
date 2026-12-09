@@ -9,6 +9,8 @@ import '../../shared/models/fitness_models.dart';
 import '../../shared/widgets/muscle_map/muscle_map.dart';
 import '../../shared/widgets/xz_option_widgets.dart';
 import '../exercises/exercise_models.dart';
+import '../plan/day_plan_editor_page.dart';
+import '../plan/plan_manager_page.dart';
 import '../plan/weekly_plan_state.dart';
 import 'relax_player_sheet.dart';
 import 'workout_player_page.dart';
@@ -151,6 +153,46 @@ class TodayWorkoutTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: XzSpacing.sp3),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '${schedule.weekLabel} · 每周 ${schedule.plannedCount} 练',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: XzSpacing.sp2),
+              Semantics(
+                identifier: 'today-manage-plan-button',
+                button: true,
+                container: true,
+                child: TextButton.icon(
+                  onPressed: () => unawaited(
+                    openPlanManagerPage(context, controller: controller),
+                  ),
+                  style: TextButton.styleFrom(
+                    backgroundColor: xzColors.primarySoft,
+                    foregroundColor: xzColors.onPrimarySoft,
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    textStyle: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  icon: const Icon(Icons.edit_calendar_rounded, size: 15),
+                  label: const Text('排课 / 建计划'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: XzSpacing.sp2),
           Semantics(
             identifier: 'today-week-strip',
             container: true,
@@ -613,111 +655,217 @@ class _TodayHeroCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: XzSpacing.sp3),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        flex: 3,
-                        child: Semantics(
-                          identifier: 'today-start-workout-button',
-                          button: true,
-                          container: true,
-                          child: FilledButton.icon(
-                            onPressed: () => _handlePrimaryAction(
-                              context,
-                              activeSession: activeSession,
-                              isToday: isToday,
-                            ),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: xzColors.heroCta,
-                              foregroundColor: xzColors.onHeroCta,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
+                  if (activeSession == null) ...<Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          flex: 3,
+                          child: Semantics(
+                            identifier: 'today-rest-add-plan-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton.icon(
+                              onPressed: () => unawaited(
+                                openDayPlanEditor(
+                                  context,
+                                  controller: controller,
+                                  initialDayIndex: selectedDayIndex,
+                                ),
                               ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: xzColors.heroCta,
+                                foregroundColor: xzColors.onHeroCta,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                              ),
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('手动添加训练'),
                             ),
-                            icon: Icon(
-                              activeSession == null
-                                  ? Icons.spa_outlined
-                                  : Icons.play_arrow_rounded,
-                              size: 18,
-                            ),
-                            label: Text(primaryCtaLabel),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: XzSpacing.sp2),
-                      Expanded(
-                        flex: 2,
-                        child: Semantics(
-                          identifier: 'today-ai-adjust-button',
-                          button: true,
-                          container: true,
-                          child: FilledButton.tonalIcon(
-                            onPressed: () {
-                              final String prompt = activeSession != null
-                                  ? '帮我调整本周计划，参考「${activeSession.title}」'
-                                  : '帮我排一版本周计划';
-                              controller.openCoachWithPrompt(prompt);
-                            },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: isDark
-                                  ? const Color(0x29FFE8DA)
-                                  : const Color(0x9EFFFAF4),
-                              foregroundColor: xzColors.onHero,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                        const SizedBox(width: XzSpacing.sp2),
+                        Expanded(
+                          flex: 2,
+                          child: Semantics(
+                            identifier: 'today-ai-adjust-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton.tonalIcon(
+                              onPressed: () =>
+                                  controller.openCoachWithPrompt('帮我排一版本周计划'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: isDark
+                                    ? const Color(0x29FFE8DA)
+                                    : const Color(0x9EFFFAF4),
+                                foregroundColor: xzColors.onHero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
                               ),
+                              icon: const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('让 AI 安排'),
                             ),
-                            icon: const Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 16,
-                            ),
-                            label: const Text('AI 调课'),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  if (activeSession != null && !isDone) ...<Widget>[
+                      ],
+                    ),
                     const SizedBox(height: XzSpacing.sp1),
                     Center(
-                      child: isToday
-                          ? Semantics(
-                              identifier: 'today-postpone-button',
-                              button: true,
-                              container: true,
-                              child: TextButton(
-                                onPressed: controller.postponeTodaySession,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: xzColors.onHero,
-                                  minimumSize: const Size(44, 40),
-                                ),
-                                child: const Text(
-                                  '顺延到明天',
-                                  style: TextStyle(
-                                    decoration: TextDecoration.underline,
-                                  ),
+                      child: Semantics(
+                        identifier: 'today-start-workout-button',
+                        button: true,
+                        container: true,
+                        child: TextButton.icon(
+                          onPressed: () => _handlePrimaryAction(
+                            context,
+                            activeSession: null,
+                            isToday: isToday,
+                          ),
+                          style: TextButton.styleFrom(
+                            foregroundColor: xzColors.onHero,
+                            minimumSize: const Size(44, 38),
+                          ),
+                          icon: const Icon(Icons.spa_outlined, size: 16),
+                          label: Text(primaryCtaLabel),
+                        ),
+                      ),
+                    ),
+                  ] else ...<Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          flex: 3,
+                          child: Semantics(
+                            identifier: 'today-start-workout-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton.icon(
+                              onPressed: () => _handlePrimaryAction(
+                                context,
+                                activeSession: activeSession,
+                                isToday: isToday,
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: xzColors.heroCta,
+                                foregroundColor: xzColors.onHeroCta,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
                                 ),
                               ),
-                            )
-                          : Semantics(
-                              identifier: 'today-move-to-today-button',
-                              button: true,
-                              container: true,
-                              child: TextButton(
-                                onPressed: () =>
-                                    controller.moveDayToToday(selectedDayIndex),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: xzColors.onHero,
-                                  minimumSize: const Size(44, 40),
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                              ),
+                              label: Text(primaryCtaLabel),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: XzSpacing.sp2),
+                        Expanded(
+                          flex: 2,
+                          child: Semantics(
+                            identifier: 'today-ai-adjust-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton.tonalIcon(
+                              onPressed: () {
+                                controller.openCoachWithPrompt(
+                                  '帮我调整本周计划，参考「${activeSession.title}」',
+                                );
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: isDark
+                                    ? const Color(0x29FFE8DA)
+                                    : const Color(0x9EFFFAF4),
+                                foregroundColor: xzColors.onHero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
                                 ),
-                                child: const Text(
-                                  '移到今天开练',
-                                  style: TextStyle(
-                                    decoration: TextDecoration.underline,
+                              ),
+                              icon: const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('AI 调课'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: XzSpacing.sp1),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: XzSpacing.sp2,
+                      children: <Widget>[
+                        if (!isDone)
+                          isToday
+                              ? Semantics(
+                                  identifier: 'today-postpone-button',
+                                  button: true,
+                                  container: true,
+                                  child: TextButton(
+                                    onPressed: controller.postponeTodaySession,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: xzColors.onHero,
+                                      minimumSize: const Size(44, 40),
+                                    ),
+                                    child: const Text(
+                                      '顺延到明天',
+                                      style: TextStyle(
+                                        decoration: TextDecoration.underline,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : Semantics(
+                                  identifier: 'today-move-to-today-button',
+                                  button: true,
+                                  container: true,
+                                  child: TextButton(
+                                    onPressed: () => controller.moveDayToToday(
+                                      selectedDayIndex,
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: xzColors.onHero,
+                                      minimumSize: const Size(44, 40),
+                                    ),
+                                    child: const Text(
+                                      '移到今天开练',
+                                      style: TextStyle(
+                                        decoration: TextDecoration.underline,
+                                      ),
+                                    ),
                                   ),
                                 ),
+                        Semantics(
+                          identifier: 'today-edit-day-button',
+                          button: true,
+                          container: true,
+                          child: TextButton(
+                            onPressed: () => unawaited(
+                              openDayPlanEditor(
+                                context,
+                                controller: controller,
+                                initialDayIndex: selectedDayIndex,
                               ),
                             ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: xzColors.onHero,
+                              minimumSize: const Size(44, 40),
+                            ),
+                            child: const Text(
+                              '编辑本日',
+                              style: TextStyle(
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ],
