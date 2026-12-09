@@ -331,6 +331,31 @@ class CoachController extends ChangeNotifier {
     required bool planRequest,
     required List<KnowledgeRetrievalHit> ragHits,
   }) {
+    if (RegExp(r'复盘|刚才的训练|本次训练').hasMatch(query) &&
+        _shell.workoutLogs.isNotEmpty) {
+      final WorkoutLog latest = _shell.workoutLogs.first;
+      final String feelingCode = latest.feeling ?? recentFeeling ?? '';
+      final String feelingAdvice = switch (feelingCode) {
+        'tired' => '这次体感偏累，下一次训练我会帮你把每个动作少排 1 组、组间休息多留 15 秒，恢复同样重要。',
+        'easy' => '这次体感比较轻松，动作很稳！下次可以保持同样动作，或把次数微调加 1–2 次。',
+        'right' => '这次体感刚好，说明负荷与休息节奏很契合你当前状态，下次延续这个节奏就好。',
+        _ => '今天稳稳打卡就是很棒的积累，练后记得喝水、补充优质蛋白并让肌群充分休息。',
+      };
+      return CoachMessage(
+        id: 'm-${_nextId++}',
+        role: CoachMessageRole.assistant,
+        paragraphs: <String>[
+          '收到你刚完成的「${latest.sessionTitle}」：计入 ${latest.durationMinutes} 分钟、共完成 ${latest.completedSets} 组，当前连续轻打卡 ${_shell.streakDays} 天。',
+          feelingAdvice,
+        ],
+        bullets: <String>[
+          '练后 2 小时内可补充约 ${(profile.weightKg * 0.3).round()} g 优质蛋白与适量碳水',
+          '刚练过的肌群已在「蜕变」页进入恢复状态，明天优先轮换其他肌群或做 5 分钟舒缓',
+        ],
+        sourceLabel: '本地训练记录 · 完赛复盘',
+      );
+    }
+
     if (planRequest) {
       final PlanDraft draft = CoachPlanEngine.buildLocalDraft(
         request: query,

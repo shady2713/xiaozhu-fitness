@@ -28,6 +28,48 @@ class CoachExerciseContext {
   final String draftPrompt;
 }
 
+@immutable
+class ExerciseLastRecord {
+  const ExerciseLastRecord({required this.weightKg, required this.reps});
+
+  final double weightKg;
+  final int reps;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'weightKg': weightKg,
+    'reps': reps,
+  };
+
+  factory ExerciseLastRecord.fromJson(Map<String, dynamic> json) {
+    return ExerciseLastRecord(
+      weightKg: json['weightKg'] is num
+          ? (json['weightKg'] as num).toDouble()
+          : 0,
+      reps: json['reps'] is num ? (json['reps'] as num).round() : 10,
+    );
+  }
+}
+
+class _PersistedProgress {
+  const _PersistedProgress({
+    required this.streakDays,
+    required this.monthMinutes,
+    required this.relaxCount,
+    required this.weightLogged,
+    required this.logs,
+    required this.exerciseHistory,
+    required this.trainedByDay,
+  });
+
+  final int streakDays;
+  final int monthMinutes;
+  final int relaxCount;
+  final bool weightLogged;
+  final List<WorkoutLog> logs;
+  final Map<String, ExerciseLastRecord> exerciseHistory;
+  final Map<int, List<String>> trainedByDay;
+}
+
 class ShellController extends ChangeNotifier {
   ShellController({
     required FitnessShellFixture fixture,
@@ -61,7 +103,25 @@ class ShellController extends ChangeNotifier {
          storage: storage,
          usePersistedState: usePersistedState,
        ),
-       _weightHistory = List<WeightEntry>.from(fixture.sampleWeights) {
+       _weightHistory = _loadWeightHistory(
+         fixture: fixture,
+         storage: storage,
+         usePersistedState: usePersistedState,
+       ) {
+    final _PersistedProgress progress = _loadProgress(
+      fixture: fixture,
+      storage: storage,
+      usePersistedState: usePersistedState,
+    );
+    _streakDays = progress.streakDays;
+    _monthMinutes = progress.monthMinutes;
+    _relaxCount = progress.relaxCount;
+    _weightLogged = progress.weightLogged;
+    _workoutLogs = List<WorkoutLog>.from(progress.logs);
+    _exerciseHistory = Map<String, ExerciseLastRecord>.from(
+      progress.exerciseHistory,
+    );
+    _trainedByDay = Map<int, List<String>>.from(progress.trainedByDay);
     _showOnboarding = usePersistedState
         ? (!_profile.onboardingCompleted)
         : fixture.initialShowOnboarding;
@@ -73,6 +133,8 @@ class ShellController extends ChangeNotifier {
   static String _profileKey(String fixtureId) => 'profile.v1.$fixtureId';
   static String _weeklyScheduleKey(String fixtureId) => 'plan.v1.$fixtureId';
   static String _byokKey(String fixtureId) => 'byok.v1.$fixtureId';
+  static String _weightHistoryKey(String fixtureId) => 'weights.v1.$fixtureId';
+  static String _progressKey(String fixtureId) => 'progress.v1.$fixtureId';
 
   static UserProfile _loadProfile({
     required FitnessShellFixture fixture,
@@ -122,6 +184,147 @@ class ShellController extends ChangeNotifier {
     return ByokConfig.fromJson(storage.getJson(_byokKey(fixture.id)));
   }
 
+  static List<WeightEntry> _loadWeightHistory({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required bool usePersistedState,
+  }) {
+    if (!usePersistedState) {
+      return List<WeightEntry>.from(fixture.sampleWeights);
+    }
+    final Map<String, dynamic>? saved = storage.getJson(
+      _weightHistoryKey(fixture.id),
+    );
+    final Object? rawItems = saved?['entries'];
+    if (rawItems is! List<dynamic> || rawItems.isEmpty) {
+      return List<WeightEntry>.from(fixture.sampleWeights);
+    }
+    final List<WeightEntry> parsed = rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(WeightEntry.fromJson)
+        .toList();
+    return parsed.isEmpty
+        ? List<WeightEntry>.from(fixture.sampleWeights)
+        : parsed;
+  }
+
+  static _PersistedProgress _loadProgress({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required bool usePersistedState,
+  }) {
+    final List<WorkoutLog> defaultLogs = List<WorkoutLog>.from(
+      fixture.sampleLogs.reversed,
+    );
+    if (!usePersistedState) {
+      return _PersistedProgress(
+        streakDays: fixture.streakDays,
+        monthMinutes: fixture.monthMinutes,
+        relaxCount: 0,
+        weightLogged: false,
+        logs: defaultLogs,
+        exerciseHistory: const <String, ExerciseLastRecord>{},
+        trainedByDay: const <int, List<String>>{},
+      );
+    }
+    final Map<String, dynamic>? saved = storage.getJson(
+      _progressKey(fixture.id),
+    );
+    if (saved == null) {
+      return _PersistedProgress(
+        streakDays: fixture.streakDays,
+        monthMinutes: fixture.monthMinutes,
+        relaxCount: 0,
+        weightLogged: false,
+        logs: defaultLogs,
+        exerciseHistory: const <String, ExerciseLastRecord>{},
+        trainedByDay: const <int, List<String>>{},
+      );
+    }
+
+    final List<WorkoutLog> parsedLogs = <WorkoutLog>[];
+    if (saved['logs'] is List<dynamic>) {
+      for (final dynamic item in saved['logs'] as List<dynamic>) {
+        if (item is Map<String, dynamic>) {
+          final List<String> exIds = item['exerciseIds'] is List<dynamic>
+              ? (item['exerciseIds'] as List<dynamic>)
+                    .map((dynamic e) => e.toString())
+                    .where((String e) => e.isNotEmpty)
+                    .toList()
+              : const <String>[];
+          parsedLogs.add(
+            WorkoutLog(
+              id: item['id'] is String ? item['id'] as String : 'log',
+              dateIso: item['dateIso'] is String
+                  ? item['dateIso'] as String
+                  : '2026-12-09',
+              sessionTitle: item['sessionTitle'] is String
+                  ? item['sessionTitle'] as String
+                  : '轻盈训练',
+              durationMinutes: item['durationMinutes'] is num
+                  ? (item['durationMinutes'] as num).round()
+                  : 15,
+              completedSets: item['completedSets'] is num
+                  ? (item['completedSets'] as num).round()
+                  : 1,
+              exerciseIds: List<String>.unmodifiable(exIds),
+              feeling: item['feeling'] is String
+                  ? item['feeling'] as String
+                  : null,
+            ),
+          );
+        }
+      }
+    }
+
+    final Map<String, ExerciseLastRecord> history =
+        <String, ExerciseLastRecord>{};
+    if (saved['exerciseHistory'] is Map<String, dynamic>) {
+      (saved['exerciseHistory'] as Map<String, dynamic>).forEach((
+        String key,
+        dynamic value,
+      ) {
+        if (value is Map<String, dynamic>) {
+          history[key] = ExerciseLastRecord.fromJson(value);
+        }
+      });
+    }
+
+    final Map<int, List<String>> trainedByDay = <int, List<String>>{};
+    if (saved['trainedByDay'] is Map<String, dynamic>) {
+      (saved['trainedByDay'] as Map<String, dynamic>).forEach((
+        String key,
+        dynamic value,
+      ) {
+        final int? day = int.tryParse(key);
+        if (day != null && value is List<dynamic>) {
+          trainedByDay[day] = value
+              .map((dynamic e) => e.toString())
+              .where((String e) => e.isNotEmpty)
+              .toList(growable: false);
+        }
+      });
+    }
+
+    return _PersistedProgress(
+      streakDays: saved['streakDays'] is num
+          ? (saved['streakDays'] as num).round()
+          : fixture.streakDays,
+      monthMinutes: saved['monthMinutes'] is num
+          ? (saved['monthMinutes'] as num).round()
+          : fixture.monthMinutes,
+      relaxCount: saved['relaxCount'] is num
+          ? (saved['relaxCount'] as num).round()
+          : 0,
+      weightLogged: saved['weightLogged'] is bool
+          ? saved['weightLogged'] as bool
+          : false,
+      logs: parsedLogs.isEmpty ? defaultLogs : parsedLogs,
+      exerciseHistory: history,
+      trainedByDay: trainedByDay,
+    );
+  }
+
   final KeyValueStorage _storage;
   final FitnessShellFixture _fixture;
   bool _isReady;
@@ -137,6 +340,13 @@ class ShellController extends ChangeNotifier {
   String? _pendingCoachPrompt;
   String? _lastScheduleFeedback;
   final List<WeightEntry> _weightHistory;
+  late int _streakDays;
+  late int _monthMinutes;
+  late int _relaxCount;
+  late bool _weightLogged;
+  late List<WorkoutLog> _workoutLogs;
+  late Map<String, ExerciseLastRecord> _exerciseHistory;
+  late Map<int, List<String>> _trainedByDay;
 
   FitnessShellFixture get fixture => _fixture;
   bool get isReady => _isReady;
@@ -152,6 +362,27 @@ class ShellController extends ChangeNotifier {
   String? get lastScheduleFeedback => _lastScheduleFeedback;
   List<WeightEntry> get weightHistory =>
       List<WeightEntry>.unmodifiable(_weightHistory);
+  int get streakDays => _streakDays;
+  int get monthMinutes => _monthMinutes;
+  int get relaxCount => _relaxCount;
+  bool get weightLogged => _weightLogged;
+  List<WorkoutLog> get workoutLogs =>
+      List<WorkoutLog>.unmodifiable(_workoutLogs);
+
+  ExerciseLastRecord? lastRecordForExercise(String exerciseId) =>
+      _exerciseHistory[exerciseId];
+
+  List<String> trainedExerciseIdsForDay(int dayIndex) {
+    if (!_weeklySchedule.isDayCompleted(dayIndex)) {
+      return const <String>[];
+    }
+    final List<String>? trained = _trainedByDay[dayIndex];
+    if (trained != null && trained.isNotEmpty) {
+      return trained;
+    }
+    return _weeklySchedule.sessionForDay(dayIndex)?.exerciseIds ??
+        const <String>[];
+  }
 
   int get supportedExerciseCount => kSampleExercises
       .where(
@@ -432,14 +663,119 @@ class ShellController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool addWeightEntry(double weightKg, {String dateIso = '2026-12-09'}) {
+    if (!weightKg.isFinite || weightKg < 30 || weightKg > 250) {
+      return false;
+    }
+    final double rounded = double.parse(weightKg.toStringAsFixed(1));
+    _weightHistory.add(WeightEntry(dateIso: dateIso, weightKg: rounded));
+    if (_weightHistory.length > 12) {
+      _weightHistory.removeAt(0);
+    }
+    _weightLogged = true;
+    _profile = _profile.copyWith(weightKg: rounded);
+    _persistProfile();
+    _persistWeightHistory();
+    _persistProgress();
+    notifyListeners();
+    return true;
+  }
+
+  WorkoutLog completeWorkout({
+    required int dayIndex,
+    required String sessionTitle,
+    required int durationMinutes,
+    required int completedSets,
+    required List<String> exerciseIds,
+    required Map<String, ExerciseLastRecord> records,
+    String? feeling,
+  }) {
+    final bool firstCompletionToday =
+        dayIndex == kTodayDayIndex &&
+        !_weeklySchedule.isDayCompleted(kTodayDayIndex);
+    final Set<int> nextCompleted = Set<int>.from(_weeklySchedule.completedDays)
+      ..add(dayIndex);
+    _weeklySchedule = _weeklySchedule.copyWith(
+      completedDays: nextCompleted,
+      recentFeeling: feeling ?? _weeklySchedule.recentFeeling,
+    );
+
+    final int clampedMins = durationMinutes.clamp(1, 240);
+    _monthMinutes += clampedMins;
+    if (firstCompletionToday) {
+      _streakDays += 1;
+    }
+
+    final List<String> uniqueExerciseIds = exerciseIds.toSet().toList(
+      growable: false,
+    );
+    _trainedByDay[dayIndex] = uniqueExerciseIds;
+    _exerciseHistory.addAll(records);
+
+    final WorkoutLog log = WorkoutLog(
+      id: 'log-2026-12-09-${_workoutLogs.length + 1}',
+      dateIso: '2026-12-09',
+      sessionTitle: sessionTitle,
+      durationMinutes: clampedMins,
+      completedSets: completedSets,
+      exerciseIds: List<String>.unmodifiable(uniqueExerciseIds),
+      feeling: feeling,
+    );
+    _workoutLogs.insert(0, log);
+    if (_workoutLogs.length > 20) {
+      _workoutLogs.removeRange(20, _workoutLogs.length);
+    }
+
+    _selectedDayIndex = kTodayDayIndex;
+    _lastScheduleFeedback = '今天已完成「$sessionTitle」，连续轻打卡 $_streakDays 天';
+    _persistWeeklySchedule();
+    _persistProgress();
+    notifyListeners();
+    return log;
+  }
+
+  void updateLatestWorkoutFeeling(String feeling) {
+    if (feeling != 'easy' && feeling != 'right' && feeling != 'tired') {
+      return;
+    }
+    _weeklySchedule = _weeklySchedule.copyWith(recentFeeling: feeling);
+    if (_workoutLogs.isNotEmpty) {
+      final WorkoutLog latest = _workoutLogs.first;
+      _workoutLogs[0] = WorkoutLog(
+        id: latest.id,
+        dateIso: latest.dateIso,
+        sessionTitle: latest.sessionTitle,
+        durationMinutes: latest.durationMinutes,
+        completedSets: latest.completedSets,
+        exerciseIds: latest.exerciseIds,
+        feeling: feeling,
+      );
+    }
+    _persistWeeklySchedule();
+    _persistProgress();
+    notifyListeners();
+  }
+
+  void recordRelaxCompleted({required String title, int minutes = 5}) {
+    _relaxCount += 1;
+    _monthMinutes += minutes.clamp(1, 60);
+    _lastScheduleFeedback = '「$title」完成，身体会记得';
+    _persistProgress();
+    notifyListeners();
+  }
+
   void _recordWeightIfChanged(double weightKg) {
     if ((weightKg - _profile.weightKg).abs() < 0.05) {
       return;
     }
-    _weightHistory.add(WeightEntry(dateIso: '2026-12-09', weightKg: weightKg));
+    final double rounded = double.parse(weightKg.toStringAsFixed(1));
+    _weightHistory.add(WeightEntry(dateIso: '2026-12-09', weightKg: rounded));
     if (_weightHistory.length > 12) {
       _weightHistory.removeAt(0);
     }
+    _weightLogged = true;
+    _persistWeightHistory();
+    _persistProgress();
   }
 
   void _persistProfile() {
@@ -457,5 +793,45 @@ class ShellController extends ChangeNotifier {
 
   void _persistByokConfig() {
     unawaited(_storage.setJson(_byokKey(_fixture.id), _byokConfig.toJson()));
+  }
+
+  void _persistWeightHistory() {
+    unawaited(
+      _storage.setJson(_weightHistoryKey(_fixture.id), <String, dynamic>{
+        'entries': _weightHistory.map((WeightEntry e) => e.toJson()).toList(),
+      }),
+    );
+  }
+
+  void _persistProgress() {
+    unawaited(
+      _storage.setJson(_progressKey(_fixture.id), <String, dynamic>{
+        'streakDays': _streakDays,
+        'monthMinutes': _monthMinutes,
+        'relaxCount': _relaxCount,
+        'weightLogged': _weightLogged,
+        'logs': _workoutLogs
+            .map(
+              (WorkoutLog log) => <String, dynamic>{
+                'id': log.id,
+                'dateIso': log.dateIso,
+                'sessionTitle': log.sessionTitle,
+                'durationMinutes': log.durationMinutes,
+                'completedSets': log.completedSets,
+                'exerciseIds': log.exerciseIds,
+                'feeling': log.feeling,
+              },
+            )
+            .toList(),
+        'exerciseHistory': _exerciseHistory.map(
+          (String key, ExerciseLastRecord value) =>
+              MapEntry<String, dynamic>(key, value.toJson()),
+        ),
+        'trainedByDay': _trainedByDay.map(
+          (int key, List<String> value) =>
+              MapEntry<String, dynamic>(key.toString(), value),
+        ),
+      }),
+    );
   }
 }
