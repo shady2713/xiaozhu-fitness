@@ -6,6 +6,7 @@ import 'package:path_drawing/path_drawing.dart';
 
 import '../../models/fitness_models.dart';
 import 'muscle_map_paths.dart';
+import 'muscle_map_silhouettes.dart';
 
 enum MuscleMapSide {
   front(id: 'front', shortLabel: '正', label: '正面'),
@@ -153,9 +154,18 @@ class MuscleMapTransform {
 abstract final class MuscleMapPathCache {
   static final Map<String, Map<String, List<Path>>> _cache =
       <String, Map<String, List<Path>>>{};
+  static final Map<String, Path> _silhouetteCache = <String, Path>{};
 
   static MuscleMapModelData modelFor(BodyGender gender, MuscleMapSide side) {
     return kMuscleMapModels[gender.id]![side.id]!;
+  }
+
+  static Path silhouetteFor(BodyGender gender, MuscleMapSide side) {
+    final String key = '${gender.id}_${side.id}';
+    return _silhouetteCache.putIfAbsent(key, () {
+      final String pathData = kMuscleMapSilhouettes[gender.id]![side.id]!;
+      return parseSvgPathData(pathData);
+    });
   }
 
   static Map<String, List<Path>> pathsFor(

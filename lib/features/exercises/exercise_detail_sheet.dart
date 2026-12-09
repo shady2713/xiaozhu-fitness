@@ -151,8 +151,19 @@ class _ExerciseDetailSheetBodyState extends State<_ExerciseDetailSheetBody> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    SizedBox(
-                      height: 170,
+                    Container(
+                      height: 192,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: XzSpacing.sp4,
+                        vertical: XzSpacing.sp3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainer.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(XzRadius.lg),
+                        border: Border.all(
+                          color: colors.outlineVariant.withValues(alpha: 0.65),
+                        ),
+                      ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: <Widget>[
@@ -164,7 +175,7 @@ class _ExerciseDetailSheetBodyState extends State<_ExerciseDetailSheetBody> {
                             recoverParts: _exercise.secondaryPartSet,
                             semanticsId: 'exercise-detail-map-front',
                           ),
-                          const SizedBox(width: XzSpacing.sp5),
+                          const SizedBox(width: XzSpacing.sp6),
                           MuscleMap(
                             gender: profile.gender,
                             side: MuscleMapSide.back,

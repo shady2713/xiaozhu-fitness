@@ -51,12 +51,16 @@ class XzColors extends ThemeExtension<XzColors> {
     required this.focusRing,
     required this.muscleIdle,
     required this.muscleHot,
+    required this.muscleHotLight,
+    required this.muscleGlow,
     required this.muscleRecover,
     required this.muscleHatch,
     required this.muscleSelect,
     required this.muscleInert,
     required this.muscleHair,
     required this.muscleLine,
+    required this.muscleSilhouetteFill,
+    required this.muscleSilhouetteStroke,
   });
 
   final Color card;
@@ -77,12 +81,16 @@ class XzColors extends ThemeExtension<XzColors> {
   final Color focusRing;
   final Color muscleIdle;
   final Color muscleHot;
+  final Color muscleHotLight;
+  final Color muscleGlow;
   final Color muscleRecover;
   final Color muscleHatch;
   final Color muscleSelect;
   final Color muscleInert;
   final Color muscleHair;
   final Color muscleLine;
+  final Color muscleSilhouetteFill;
+  final Color muscleSilhouetteStroke;
 
   LinearGradient get heroGradient => LinearGradient(
     begin: const Alignment(-0.4, -1),
@@ -108,14 +116,18 @@ class XzColors extends ThemeExtension<XzColors> {
     restBar: Color(0xF030221B),
     onRestBar: Color(0xFFFFF3EA),
     focusRing: Color(0xFF7A2E14),
-    muscleIdle: Color(0xFFE8D8C9),
-    muscleHot: Color(0xFFE8764C),
-    muscleRecover: Color(0xFFF2BE72),
-    muscleHatch: Color(0xFF8A540B),
-    muscleSelect: Color(0xFF2B231E),
-    muscleInert: Color(0xFFF2E8DD),
-    muscleHair: Color(0xFFC2A794),
-    muscleLine: Color(0xFFFFFCF8),
+    muscleIdle: Color(0xFFDECBB9),
+    muscleHot: Color(0xFFE0663C),
+    muscleHotLight: Color(0xFFF69970),
+    muscleGlow: Color(0x52E86E45),
+    muscleRecover: Color(0xFFF1BC6D),
+    muscleHatch: Color(0x998A540B),
+    muscleSelect: Color(0xFFE0663C),
+    muscleInert: Color(0xFFEBE0D3),
+    muscleHair: Color(0xFFAF9380),
+    muscleLine: Color(0xB8FBF6F0),
+    muscleSilhouetteFill: Color(0xFFF3E9DE),
+    muscleSilhouetteStroke: Color(0xFFCBB8A8),
   );
 
   static const XzColors dark = XzColors(
@@ -135,14 +147,18 @@ class XzColors extends ThemeExtension<XzColors> {
     restBar: Color(0xF248362C),
     onRestBar: Color(0xFFFFF3EA),
     focusRing: Color(0xFFFFD0BF),
-    muscleIdle: Color(0xFF4C3B32),
-    muscleHot: Color(0xFFF28E68),
-    muscleRecover: Color(0xFFE9B466),
-    muscleHatch: Color(0xFF4E3004),
-    muscleSelect: Color(0xFFFFF3EA),
-    muscleInert: Color(0xFF382C26),
-    muscleHair: Color(0xFF6E5749),
-    muscleLine: Color(0xFF1A1411),
+    muscleIdle: Color(0xFF56443A),
+    muscleHot: Color(0xFFEA764E),
+    muscleHotLight: Color(0xFFFFAF8A),
+    muscleGlow: Color(0x66FF956B),
+    muscleRecover: Color(0xFFE7B263),
+    muscleHatch: Color(0xA64E3004),
+    muscleSelect: Color(0xFFFFB296),
+    muscleInert: Color(0xFF3E312A),
+    muscleHair: Color(0xFF7B6355),
+    muscleLine: Color(0x991E1714),
+    muscleSilhouetteFill: Color(0xFF2F2520),
+    muscleSilhouetteStroke: Color(0xFF6B574B),
   );
 
   @override
@@ -165,12 +181,16 @@ class XzColors extends ThemeExtension<XzColors> {
     Color? focusRing,
     Color? muscleIdle,
     Color? muscleHot,
+    Color? muscleHotLight,
+    Color? muscleGlow,
     Color? muscleRecover,
     Color? muscleHatch,
     Color? muscleSelect,
     Color? muscleInert,
     Color? muscleHair,
     Color? muscleLine,
+    Color? muscleSilhouetteFill,
+    Color? muscleSilhouetteStroke,
   }) {
     return XzColors(
       card: card ?? this.card,
@@ -191,12 +211,17 @@ class XzColors extends ThemeExtension<XzColors> {
       focusRing: focusRing ?? this.focusRing,
       muscleIdle: muscleIdle ?? this.muscleIdle,
       muscleHot: muscleHot ?? this.muscleHot,
+      muscleHotLight: muscleHotLight ?? this.muscleHotLight,
+      muscleGlow: muscleGlow ?? this.muscleGlow,
       muscleRecover: muscleRecover ?? this.muscleRecover,
       muscleHatch: muscleHatch ?? this.muscleHatch,
       muscleSelect: muscleSelect ?? this.muscleSelect,
       muscleInert: muscleInert ?? this.muscleInert,
       muscleHair: muscleHair ?? this.muscleHair,
       muscleLine: muscleLine ?? this.muscleLine,
+      muscleSilhouetteFill: muscleSilhouetteFill ?? this.muscleSilhouetteFill,
+      muscleSilhouetteStroke:
+          muscleSilhouetteStroke ?? this.muscleSilhouetteStroke,
     );
   }
 
@@ -235,6 +260,9 @@ class XzColors extends ThemeExtension<XzColors> {
       focusRing: Color.lerp(focusRing, other.focusRing, t) ?? focusRing,
       muscleIdle: Color.lerp(muscleIdle, other.muscleIdle, t) ?? muscleIdle,
       muscleHot: Color.lerp(muscleHot, other.muscleHot, t) ?? muscleHot,
+      muscleHotLight:
+          Color.lerp(muscleHotLight, other.muscleHotLight, t) ?? muscleHotLight,
+      muscleGlow: Color.lerp(muscleGlow, other.muscleGlow, t) ?? muscleGlow,
       muscleRecover:
           Color.lerp(muscleRecover, other.muscleRecover, t) ?? muscleRecover,
       muscleHatch: Color.lerp(muscleHatch, other.muscleHatch, t) ?? muscleHatch,
@@ -243,6 +271,12 @@ class XzColors extends ThemeExtension<XzColors> {
       muscleInert: Color.lerp(muscleInert, other.muscleInert, t) ?? muscleInert,
       muscleHair: Color.lerp(muscleHair, other.muscleHair, t) ?? muscleHair,
       muscleLine: Color.lerp(muscleLine, other.muscleLine, t) ?? muscleLine,
+      muscleSilhouetteFill:
+          Color.lerp(muscleSilhouetteFill, other.muscleSilhouetteFill, t) ??
+          muscleSilhouetteFill,
+      muscleSilhouetteStroke:
+          Color.lerp(muscleSilhouetteStroke, other.muscleSilhouetteStroke, t) ??
+          muscleSilhouetteStroke,
     );
   }
 }
