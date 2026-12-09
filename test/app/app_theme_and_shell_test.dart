@@ -104,7 +104,7 @@ void main() {
 
     await tester.tap(find.text('蜕变'));
     await tester.pumpAndSettle();
-    expect(find.text('肌群热力图与体重曲线即将接入'), findsOneWidget);
+    expect(find.text('里程碑徽章'), findsOneWidget);
 
     await tester.tap(find.text('动作'));
     await tester.pumpAndSettle();
