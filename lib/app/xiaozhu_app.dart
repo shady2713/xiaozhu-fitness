@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../features/exercises/exercises_page.dart';
 import '../features/profile/onboarding_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/profile/profile_sheets.dart';
@@ -134,7 +135,7 @@ class StarterShellPage extends StatelessWidget {
       case AppTab.coach:
         return _CoachShellTab(controller: controller);
       case AppTab.exercises:
-        return _ExercisesShellTab(controller: controller);
+        return ExercisesPage(controller: controller);
       case AppTab.profile:
         return ProfilePage(
           controller: controller,
@@ -807,6 +808,13 @@ class _CoachShellTab extends StatelessWidget {
               ),
             ],
           ),
+          if (controller.coachExerciseContext != null) ...<Widget>[
+            const SizedBox(height: XzSpacing.sp4),
+            _CoachExerciseContextCard(
+              contextItem: controller.coachExerciseContext!,
+              onClear: controller.clearCoachExerciseContext,
+            ),
+          ],
           const SizedBox(height: XzSpacing.sp4),
           _ShellModulePlaceholder(
             icon: Icons.chat_bubble_outline_rounded,
@@ -819,52 +827,96 @@ class _CoachShellTab extends StatelessWidget {
   }
 }
 
-class _ExercisesShellTab extends StatelessWidget {
-  const _ExercisesShellTab({required this.controller});
+class _CoachExerciseContextCard extends StatelessWidget {
+  const _CoachExerciseContextCard({
+    required this.contextItem,
+    required this.onClear,
+  });
 
-  final ShellController controller;
+  final CoachExerciseContext contextItem;
+  final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final UserProfile profile = controller.profile;
+    final ColorScheme colors = theme.colorScheme;
+    final XzColors xzColors = context.xzColors;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        XzSpacing.sp5,
-        XzSpacing.sp2,
-        XzSpacing.sp5,
-        120,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            '共 ${kSampleExercises.length} 个本地示例动作 · 当前器材可做 ${controller.supportedExerciseCount} 个',
-            style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
-          ),
-          Semantics(
-            identifier: 'page-title-exercises',
-            header: true,
-            container: true,
-            child: Text('动作库', style: theme.textTheme.headlineLarge),
-          ),
-          const SizedBox(height: XzSpacing.sp3),
-          Wrap(
-            spacing: XzSpacing.sp2,
-            runSpacing: XzSpacing.sp2,
-            children: kMuscleGroups.map((MuscleGroup group) {
-              return Chip(label: Text(group.label));
-            }).toList(),
-          ),
-          const SizedBox(height: XzSpacing.sp4),
-          _ShellModulePlaceholder(
-            icon: Icons.accessibility_rounded,
-            title: '交互式肌群解剖图与动作库即将接入',
-            description:
-                '已同步你的可用器材（${formatEquipmentSummary(profile.equipmentIds)}）与护关节提醒（${profile.limitationSummary}）。',
-          ),
-        ],
+    return Semantics(
+      identifier: 'coach-context-banner',
+      container: true,
+      explicitChildNodes: true,
+      child: Container(
+        padding: const EdgeInsets.all(XzSpacing.sp4),
+        decoration: BoxDecoration(
+          color: colors.tertiaryContainer,
+          borderRadius: BorderRadius.circular(XzRadius.lg),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: colors.onTertiaryContainer,
+                ),
+                const SizedBox(width: XzSpacing.sp2),
+                Expanded(
+                  child: Semantics(
+                    identifier: 'coach-context-title',
+                    container: true,
+                    child: Text(
+                      '正在问：${contextItem.exerciseName}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.onTertiaryContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'coach-context-clear',
+                  button: true,
+                  label: '移除动作上下文',
+                  container: true,
+                  child: IconButton(
+                    onPressed: onClear,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: colors.onTertiaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              '主练${contextItem.muscleGroupLabel} · ${contextItem.equipmentSummary}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onTertiaryContainer.withValues(alpha: 0.85),
+              ),
+            ),
+            const SizedBox(height: XzSpacing.sp2),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: XzSpacing.sp3,
+                vertical: 10,
+              ),
+              decoration: BoxDecoration(
+                color: xzColors.card,
+                borderRadius: BorderRadius.circular(XzRadius.sm),
+              ),
+              child: Text(
+                '预设提问：${contextItem.draftPrompt}',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
