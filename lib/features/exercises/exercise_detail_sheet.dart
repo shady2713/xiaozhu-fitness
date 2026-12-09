@@ -6,6 +6,7 @@ import '../../shared/models/fitness_models.dart';
 import '../../shared/widgets/muscle_map/muscle_map.dart';
 import '../../shared/widgets/xz_option_widgets.dart';
 import 'exercise_catalog.dart';
+import 'exercise_gif_player.dart';
 import 'exercise_models.dart';
 
 Future<void> showExerciseDetailSheet(
@@ -151,6 +152,11 @@ class _ExerciseDetailSheetBodyState extends State<_ExerciseDetailSheetBody> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
+                    ExerciseGifPlayer(
+                      exerciseId: _exercise.id,
+                      exerciseName: _exercise.name,
+                    ),
+                    const SizedBox(height: XzSpacing.sp3),
                     Container(
                       height: 192,
                       padding: const EdgeInsets.symmetric(

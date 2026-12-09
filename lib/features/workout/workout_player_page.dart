@@ -10,6 +10,7 @@ import '../../shared/widgets/muscle_map/muscle_map.dart';
 import '../../shared/widgets/xz_option_widgets.dart';
 import '../exercises/exercise_catalog.dart';
 import '../exercises/exercise_detail_sheet.dart';
+import '../exercises/exercise_gif_player.dart';
 import '../exercises/exercise_models.dart';
 import 'workout_session_controller.dart';
 
@@ -433,6 +434,13 @@ class _ActiveWorkoutView extends StatelessWidget {
                                   ),
                                 ),
                               ],
+                            ),
+                            const SizedBox(height: XzSpacing.sp3),
+                            ExerciseGifPlayer(
+                              exerciseId: item.exerciseId,
+                              exerciseName: entry?.name ?? item.exerciseId,
+                              compact: true,
+                              expandable: true,
                             ),
                             const SizedBox(height: XzSpacing.sp3),
                             Row(
