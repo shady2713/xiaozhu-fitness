@@ -168,6 +168,7 @@ jobs:
 
       - name: Run isolated baseline container and capture before-change evidence
         env:
+          ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
           ACCEPTANCE_PHASE: baseline
           ACCEPTANCE_BASE_URL: http://127.0.0.1:4173
           ACCEPTANCE_EVIDENCE_DIR: ${{ runner.temp }}/baseline-evidence
@@ -191,8 +192,13 @@ jobs:
             sleep 1
           done
 
-          # New feature assertions are expected to fail on baseline; Job 3 enforces exact expected pass/fail mapping.
-          pnpm exec playwright test || true
+          # Run locked regression suite + ONLY the current issue's spec so historical specs cannot overwrite case results or screenshots.
+          target="tests/e2e/specs/issue-${ISSUE_NUMBER}.spec.ts"
+          if [[ -f "$target" ]]; then
+            pnpm exec playwright test tests/e2e/regression "$target" || true
+          else
+            pnpm exec playwright test tests/e2e/regression || true
+          fi
 
       - name: Upload baseline evidence artifact
         uses: actions/upload-artifact@v4
@@ -326,7 +332,11 @@ jobs:
             sleep 1
           done
 
-          pnpm exec playwright test || true
+          if [[ -f "$target" ]]; then
+            pnpm exec playwright test tests/e2e/regression "$target" || true
+          else
+            pnpm exec playwright test tests/e2e/regression || true
+          fi
           popd >/dev/null
 
       - name: Upload candidate evidence artifact

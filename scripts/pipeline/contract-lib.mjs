@@ -259,7 +259,15 @@ export function validatePrDiff(prFiles, contract, issueNumber = null) {
   };
 }
 
-function extractPlaywrightResults(playwrightJson) {
+function isTargetIssueSpec(specFile, issueNumber) {
+  if (issueNumber == null) {
+    return true;
+  }
+  const suffix = `specs/issue-${issueNumber}.spec.ts`;
+  return specFile === suffix || specFile.endsWith(`/${suffix}`);
+}
+
+function extractPlaywrightResults(playwrightJson, issueNumber = null) {
   const regressionTests = [];
   const caseMap = new Map();
 
@@ -281,10 +289,12 @@ function extractPlaywrightResults(playwrightJson) {
         regressionTests.push({ title, file: specFile, passed });
       }
 
-      const idMatch = title.match(/^\[?([A-Za-z][A-Za-z0-9_-]{0,15})\]?(?:\s*[:：\- ]|$)/);
-      if (idMatch) {
-        const caseId = idMatch[1];
-        caseMap.set(caseId, { title, file: specFile, passed });
+      if (isTargetIssueSpec(specFile, issueNumber)) {
+        const idMatch = title.match(/^\[?([A-Za-z][A-Za-z0-9_-]{0,15})\]?(?:\s*[:：\- ]|$)/);
+        if (idMatch) {
+          const caseId = idMatch[1];
+          caseMap.set(caseId, { title, file: specFile, passed });
+        }
       }
     }
 
@@ -341,8 +351,8 @@ export function evaluateAcceptance({
     reasons.push('候选代码未通过静态检查、死代码扫描、单元测试或构建门禁');
   }
 
-  const baseParsed = extractPlaywrightResults(baselinePlaywrightJson);
-  const candParsed = extractPlaywrightResults(candidatePlaywrightJson);
+  const baseParsed = extractPlaywrightResults(baselinePlaywrightJson, issueNumber);
+  const candParsed = extractPlaywrightResults(candidatePlaywrightJson, issueNumber);
 
   let baselineValid = true;
   let candidatePassed = true;

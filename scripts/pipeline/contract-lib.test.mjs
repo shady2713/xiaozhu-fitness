@@ -158,3 +158,53 @@ test('evaluateAcceptance passes when all 5 V2.2 hard criteria succeed and fails 
   assert.equal(brokenProbeVerdict.passed, false);
   assert.equal(brokenProbeVerdict.checks.baselineValid, false);
 });
+
+test('evaluateAcceptance scopes case IDs to the current issue spec even when older single-digit specs sort later', () => {
+  const contract = parseWorkOrderContract(VALID_ISSUE_BODY);
+  const prFiles = [
+    { filename: 'lib/features/warmup/warmup_card.dart', status: 'added', additions: 20, deletions: 0 },
+    { filename: 'tests/e2e/specs/issue-12.spec.ts', status: 'added', additions: 35, deletions: 0 },
+  ];
+
+  // Lexicographically 'specs/issue-12.spec.ts' precedes 'specs/issue-6.spec.ts'.
+  // Older issue-6 passing A1 on baseline must NOT overwrite issue-12 failing A1 on baseline.
+  const baselinePlaywrightJson = makePlaywrightJson([
+    { file: 'regression/baseline-shell.spec.ts', title: 'REG-1: loads starter shell', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A1: new warmup card renders', passed: false },
+    { file: 'specs/issue-12.spec.ts', title: 'A2: header title remains intact', passed: true },
+    { file: 'specs/issue-6.spec.ts', title: 'A1: older issue case passes on main', passed: true },
+    { file: 'specs/issue-6.spec.ts', title: 'A2: older issue case passes on main', passed: true },
+  ]);
+
+  const candidatePlaywrightJson = makePlaywrightJson([
+    { file: 'regression/baseline-shell.spec.ts', title: 'REG-1: loads starter shell', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A1: new warmup card renders', passed: true },
+    { file: 'specs/issue-12.spec.ts', title: 'A2: header title remains intact', passed: true },
+    { file: 'specs/issue-6.spec.ts', title: 'A1: older issue case passes on main', passed: true },
+    { file: 'specs/issue-6.spec.ts', title: 'A2: older issue case passes on main', passed: true },
+  ]);
+
+  const verdict = evaluateAcceptance({
+    contract,
+    prFiles,
+    issueNumber: 12,
+    baselinePlaywrightJson,
+    candidatePlaywrightJson,
+    baselineFiles: [
+      { path: 'A1-baseline.png', size: 2048 },
+      { path: 'A2-baseline.png', size: 2048 },
+      { path: 'artifacts/video.webm', size: 8192 },
+    ],
+    candidateFiles: [
+      { path: 'A1-candidate.png', size: 2048 },
+      { path: 'A2-candidate.png', size: 2048 },
+      { path: 'artifacts/video.webm', size: 8192 },
+      { path: 'artifacts/trace.zip', size: 4096 },
+    ],
+    candidateHygienePassed: true,
+    mergeConflict: false,
+  });
+
+  assert.equal(verdict.passed, true);
+  assert.equal(verdict.checks.baselineValid, true);
+});
