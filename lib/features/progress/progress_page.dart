@@ -85,44 +85,76 @@ class ProgressPage extends StatelessWidget {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: Column(
-                        children: <Widget>[
-                          SizedBox(
-                            height: 192,
-                            child: MuscleMap(
-                              gender: profile.gender,
-                              side: MuscleMapSide.front,
-                              hotParts: heat.hotParts,
-                              recoverParts: heat.recoverParts,
-                              semanticsId: 'progress-muscle-front',
-                              semanticsLabel:
-                                  '正面肌群热力图，已激活：${heat.hotSummary}，恢复中：${heat.recoverSummary}',
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerLow.withValues(
+                            alpha: theme.brightness == Brightness.dark
+                                ? 0.6
+                                : 0.85,
+                          ),
+                          borderRadius: BorderRadius.circular(XzRadius.lg),
+                          border: Border.all(
+                            color: colors.outlineVariant.withValues(
+                              alpha: 0.55,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text('正面', style: theme.textTheme.bodySmall),
-                        ],
+                        ),
+                        child: Column(
+                          children: <Widget>[
+                            SizedBox(
+                              height: 208,
+                              child: MuscleMap(
+                                gender: profile.gender,
+                                side: MuscleMapSide.front,
+                                hotParts: heat.hotParts,
+                                recoverParts: heat.recoverParts,
+                                semanticsId: 'progress-muscle-front',
+                                semanticsLabel:
+                                    '正面肌群热力图，已激活：${heat.hotSummary}，恢复中：${heat.recoverSummary}',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text('正面', style: theme.textTheme.bodySmall),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: XzSpacing.sp2),
+                    const SizedBox(width: XzSpacing.sp3),
                     Expanded(
-                      child: Column(
-                        children: <Widget>[
-                          SizedBox(
-                            height: 192,
-                            child: MuscleMap(
-                              gender: profile.gender,
-                              side: MuscleMapSide.back,
-                              hotParts: heat.hotParts,
-                              recoverParts: heat.recoverParts,
-                              semanticsId: 'progress-muscle-back',
-                              semanticsLabel:
-                                  '背面肌群热力图，已激活：${heat.hotSummary}，恢复中：${heat.recoverSummary}',
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerLow.withValues(
+                            alpha: theme.brightness == Brightness.dark
+                                ? 0.6
+                                : 0.85,
+                          ),
+                          borderRadius: BorderRadius.circular(XzRadius.lg),
+                          border: Border.all(
+                            color: colors.outlineVariant.withValues(
+                              alpha: 0.55,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text('背面', style: theme.textTheme.bodySmall),
-                        ],
+                        ),
+                        child: Column(
+                          children: <Widget>[
+                            SizedBox(
+                              height: 208,
+                              child: MuscleMap(
+                                gender: profile.gender,
+                                side: MuscleMapSide.back,
+                                hotParts: heat.hotParts,
+                                recoverParts: heat.recoverParts,
+                                semanticsId: 'progress-muscle-back',
+                                semanticsLabel:
+                                    '背面肌群热力图，已激活：${heat.hotSummary}，恢复中：${heat.recoverSummary}',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text('背面', style: theme.textTheme.bodySmall),
+                          ],
+                        ),
                       ),
                     ),
                   ],

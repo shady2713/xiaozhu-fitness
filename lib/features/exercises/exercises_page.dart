@@ -368,6 +368,8 @@ class _AnatomyMapStage extends StatelessWidget {
     required this.onGroupTap,
   });
 
+  static const double stageHeight = 322;
+
   final BodyGender gender;
   final MuscleMapSide side;
   final String selectedGroupId;
@@ -383,104 +385,170 @@ class _AnatomyMapStage extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     final XzColors xzColors = context.xzColors;
+    final XzShadows xzShadows = context.xzShadows;
+    final bool isDark = theme.brightness == Brightness.dark;
+    final bool hasSelection = selectedGroupId != 'all';
 
-    return Container(
-      height: 272,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(XzRadius.lg),
-        gradient: RadialGradient(
-          radius: 0.72,
-          colors: <Color>[
-            xzColors.secondarySoft.withValues(alpha: 0.72),
-            colors.surface.withValues(alpha: 0),
-          ],
+    return Semantics(
+      identifier: 'exercises-anatomy-stage',
+      container: true,
+      explicitChildNodes: true,
+      child: Container(
+        height: stageHeight,
+        decoration: BoxDecoration(
+          color: xzColors.card,
+          borderRadius: BorderRadius.circular(XzRadius.xl),
+          border: Border.all(
+            color: colors.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9),
+          ),
+          boxShadow: xzShadows.level1,
         ),
-      ),
-      child: Stack(
-        children: <Widget>[
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Center(
-                child: MuscleMap(
-                  gender: gender,
-                  side: side,
-                  mode: MuscleMapMode.interactive,
-                  hotParts: hotParts,
-                  selectedGroupId: selectedGroupId,
-                  onGroupTap: onGroupTap,
-                  semanticsId: 'exercises-muscle-map',
-                ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(XzRadius.xl),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0, -0.04),
+                radius: 0.78,
+                colors: <Color>[
+                  xzColors.secondarySoft.withValues(
+                    alpha: isDark ? 0.34 : 0.62,
+                  ),
+                  xzColors.card.withValues(alpha: 0),
+                ],
               ),
             ),
-          ),
-          Positioned(
-            left: 0,
-            top: 4,
-            child: _CompactSegToggle<BodyGender>(
-              options: const <_CompactSegOption<BodyGender>>[
-                _CompactSegOption<BodyGender>(
-                  value: BodyGender.female,
-                  label: '女',
-                  semanticsId: 'exercises-gender-female',
+            child: Stack(
+              children: <Widget>[
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    child: Center(
+                      child: MuscleMap(
+                        gender: gender,
+                        side: side,
+                        mode: MuscleMapMode.interactive,
+                        hotParts: hotParts,
+                        selectedGroupId: selectedGroupId,
+                        onGroupTap: onGroupTap,
+                        semanticsId: 'exercises-muscle-map',
+                      ),
+                    ),
+                  ),
                 ),
-                _CompactSegOption<BodyGender>(
-                  value: BodyGender.male,
-                  label: '男',
-                  semanticsId: 'exercises-gender-male',
+                Positioned(
+                  left: 12,
+                  top: 10,
+                  child: _CompactSegToggle<BodyGender>(
+                    options: const <_CompactSegOption<BodyGender>>[
+                      _CompactSegOption<BodyGender>(
+                        value: BodyGender.female,
+                        label: '女',
+                        semanticsId: 'exercises-gender-female',
+                      ),
+                      _CompactSegOption<BodyGender>(
+                        value: BodyGender.male,
+                        label: '男',
+                        semanticsId: 'exercises-gender-male',
+                      ),
+                    ],
+                    selected: gender,
+                    onChanged: onGenderChanged,
+                  ),
+                ),
+                Positioned(
+                  right: 12,
+                  top: 10,
+                  child: _CompactSegToggle<MuscleMapSide>(
+                    options: const <_CompactSegOption<MuscleMapSide>>[
+                      _CompactSegOption<MuscleMapSide>(
+                        value: MuscleMapSide.front,
+                        label: '正',
+                        semanticsId: 'exercises-side-front',
+                      ),
+                      _CompactSegOption<MuscleMapSide>(
+                        value: MuscleMapSide.back,
+                        label: '背',
+                        semanticsId: 'exercises-side-back',
+                      ),
+                    ],
+                    selected: side,
+                    onChanged: onSideChanged,
+                  ),
+                ),
+                Positioned(
+                  left: 12,
+                  bottom: 10,
+                  child: Semantics(
+                    identifier: 'exercises-map-selection-label',
+                    container: true,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 118),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerLow.withValues(
+                          alpha: isDark ? 0.88 : 0.92,
+                        ),
+                        borderRadius: BorderRadius.circular(XzRadius.md),
+                        border: Border.all(
+                          color: hasSelection
+                              ? xzColors.muscleHot.withValues(alpha: 0.45)
+                              : colors.outlineVariant.withValues(alpha: 0.7),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (hasSelection) ...<Widget>[
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: xzColors.muscleHot,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  selectedGroupLabel,
+                                  style: theme.textTheme.titleMedium,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            '$filteredCount 个动作',
+                            style: xzTabular(theme.textTheme.bodySmall)
+                                .copyWith(
+                                  color: colors.onSurface,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                          Text(
+                            hasSelection ? '再点一次取消' : '点肌群筛选',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
-              selected: gender,
-              onChanged: onGenderChanged,
             ),
           ),
-          Positioned(
-            right: 0,
-            top: 4,
-            child: _CompactSegToggle<MuscleMapSide>(
-              options: const <_CompactSegOption<MuscleMapSide>>[
-                _CompactSegOption<MuscleMapSide>(
-                  value: MuscleMapSide.front,
-                  label: '正',
-                  semanticsId: 'exercises-side-front',
-                ),
-                _CompactSegOption<MuscleMapSide>(
-                  value: MuscleMapSide.back,
-                  label: '背',
-                  semanticsId: 'exercises-side-back',
-                ),
-              ],
-              selected: side,
-              onChanged: onSideChanged,
-            ),
-          ),
-          Positioned(
-            left: 0,
-            bottom: 6,
-            child: Semantics(
-              identifier: 'exercises-map-selection-label',
-              container: true,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 112),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(selectedGroupLabel, style: theme.textTheme.titleLarge),
-                    Text(
-                      '$filteredCount 个动作',
-                      style: xzTabular(theme.textTheme.bodySmall),
-                    ),
-                    Text(
-                      selectedGroupId == 'all' ? '点肌群筛选' : '再点一次取消',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -515,12 +583,18 @@ class _CompactSegToggle<T> extends StatelessWidget {
     final ColorScheme colors = theme.colorScheme;
     final XzColors xzColors = context.xzColors;
     final XzShadows xzShadows = context.xzShadows;
+    final bool isDark = theme.brightness == Brightness.dark;
 
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
+        color: colors.surfaceContainerHigh.withValues(
+          alpha: isDark ? 0.92 : 0.96,
+        ),
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: colors.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.75),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -547,7 +621,8 @@ class _CompactSegToggle<T> extends StatelessWidget {
                 child: Text(
                   option.label,
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: active ? colors.onSurface : colors.onSurfaceVariant,
+                    color: active ? colors.primary : colors.onSurfaceVariant,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                   ),
                 ),
               ),
