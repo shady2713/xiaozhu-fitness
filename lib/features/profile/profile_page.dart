@@ -5,6 +5,7 @@ import '../../app/shell_controller.dart';
 import '../../shared/models/fitness_models.dart';
 import '../../shared/widgets/xz_avatar.dart';
 import '../../shared/widgets/xz_option_widgets.dart';
+import 'byok_sheet.dart';
 import 'profile_sheets.dart';
 
 class ProfilePage extends StatelessWidget {
@@ -236,6 +237,19 @@ class ProfilePage extends StatelessWidget {
                 subtitle: controller.restSoundEnabled ? '休息结束轻提示' : '已静音',
                 value: controller.restSoundEnabled,
                 onChanged: controller.toggleRestSound,
+              ),
+            ],
+          ),
+          const XzSectionHeader(title: 'AI 私教服务'),
+          XzGroupedCard(
+            children: <Widget>[
+              _ProfileActionRow(
+                semanticsId: 'profile-row-byok',
+                icon: Icons.vpn_key_outlined,
+                title: 'AI 大模型 BYOK 配置',
+                value: controller.byokConfig.modeBadgeLabel,
+                onTap: () =>
+                    showByokConfigSheet(context, controller: controller),
               ),
             ],
           ),

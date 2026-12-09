@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../features/coach/byok_client.dart';
+import '../features/coach/coach_plan_engine.dart';
+import '../features/plan/weekly_plan_state.dart';
 import '../fixtures/fitness_fixtures.dart';
 import '../shared/models/fitness_models.dart';
 import '../shared/storage/local_storage.dart';
@@ -48,6 +51,16 @@ class ShellController extends ChangeNotifier {
          storage: storage,
          usePersistedState: usePersistedState,
        ),
+       _weeklySchedule = _loadWeeklySchedule(
+         fixture: fixture,
+         storage: storage,
+         usePersistedState: usePersistedState,
+       ),
+       _byokConfig = _loadByokConfig(
+         fixture: fixture,
+         storage: storage,
+         usePersistedState: usePersistedState,
+       ),
        _weightHistory = List<WeightEntry>.from(fixture.sampleWeights) {
     _showOnboarding = usePersistedState
         ? (!_profile.onboardingCompleted)
@@ -58,6 +71,8 @@ class ShellController extends ChangeNotifier {
   static String _darkModeKey(String fixtureId) => 'app.darkMode.$fixtureId';
   static String _restSoundKey(String fixtureId) => 'app.restSound.$fixtureId';
   static String _profileKey(String fixtureId) => 'profile.v1.$fixtureId';
+  static String _weeklyScheduleKey(String fixtureId) => 'plan.v1.$fixtureId';
+  static String _byokKey(String fixtureId) => 'byok.v1.$fixtureId';
 
   static UserProfile _loadProfile({
     required FitnessShellFixture fixture,
@@ -76,6 +91,37 @@ class ShellController extends ChangeNotifier {
     return UserProfile.fromJson(saved, fallback: fixture.initialProfile);
   }
 
+  static WeeklyScheduleState _loadWeeklySchedule({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required bool usePersistedState,
+  }) {
+    final WeeklyScheduleState fallback = WeeklyScheduleState.fromFixture(
+      fixture,
+    );
+    if (!usePersistedState) {
+      return fallback;
+    }
+    final Map<String, dynamic>? saved = storage.getJson(
+      _weeklyScheduleKey(fixture.id),
+    );
+    if (saved == null) {
+      return fallback;
+    }
+    return WeeklyScheduleState.fromJson(saved, fallback: fallback);
+  }
+
+  static ByokConfig _loadByokConfig({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required bool usePersistedState,
+  }) {
+    if (!usePersistedState) {
+      return const ByokConfig.localFallback();
+    }
+    return ByokConfig.fromJson(storage.getJson(_byokKey(fixture.id)));
+  }
+
   final KeyValueStorage _storage;
   final FitnessShellFixture _fixture;
   bool _isReady;
@@ -83,9 +129,13 @@ class ShellController extends ChangeNotifier {
   bool _restSoundEnabled;
   bool _showOnboarding = false;
   AppTab _activeTab = AppTab.today;
-  int _selectedDayIndex = 2;
+  int _selectedDayIndex = kTodayDayIndex;
   UserProfile _profile;
+  WeeklyScheduleState _weeklySchedule;
+  ByokConfig _byokConfig;
   CoachExerciseContext? _coachExerciseContext;
+  String? _pendingCoachPrompt;
+  String? _lastScheduleFeedback;
   final List<WeightEntry> _weightHistory;
 
   FitnessShellFixture get fixture => _fixture;
@@ -96,7 +146,10 @@ class ShellController extends ChangeNotifier {
   AppTab get activeTab => _activeTab;
   int get selectedDayIndex => _selectedDayIndex;
   UserProfile get profile => _profile;
+  WeeklyScheduleState get weeklySchedule => _weeklySchedule;
+  ByokConfig get byokConfig => _byokConfig;
   CoachExerciseContext? get coachExerciseContext => _coachExerciseContext;
+  String? get lastScheduleFeedback => _lastScheduleFeedback;
   List<WeightEntry> get weightHistory =>
       List<WeightEntry>.unmodifiable(_weightHistory);
 
@@ -123,8 +176,26 @@ class ShellController extends ChangeNotifier {
 
   void openCoachWithExercise(CoachExerciseContext context) {
     _coachExerciseContext = context;
+    _pendingCoachPrompt = null;
     _activeTab = AppTab.coach;
     notifyListeners();
+  }
+
+  void openCoachWithPrompt(String prompt) {
+    final String trimmed = prompt.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    _coachExerciseContext = null;
+    _pendingCoachPrompt = trimmed;
+    _activeTab = AppTab.coach;
+    notifyListeners();
+  }
+
+  String? consumePendingCoachPrompt() {
+    final String? prompt = _pendingCoachPrompt;
+    _pendingCoachPrompt = null;
+    return prompt;
   }
 
   void clearCoachExerciseContext() {
@@ -140,6 +211,59 @@ class ShellController extends ChangeNotifier {
       return;
     }
     _selectedDayIndex = dayIndex;
+    notifyListeners();
+  }
+
+  WeeklyScheduleActionResult postponeTodaySession() =>
+      _commitScheduleAction(_weeklySchedule.postponeToday());
+
+  WeeklyScheduleActionResult moveDayToToday(int sourceDayIndex) =>
+      _commitScheduleAction(_weeklySchedule.moveDayToToday(sourceDayIndex));
+
+  WeeklyScheduleActionResult _commitScheduleAction(
+    WeeklyScheduleActionResult result,
+  ) {
+    if (result.changed) {
+      _weeklySchedule = result.schedule;
+      if (result.nextSelectedDayIndex != null) {
+        _selectedDayIndex = result.nextSelectedDayIndex!;
+      }
+      _persistWeeklySchedule();
+    }
+    _lastScheduleFeedback = result.message;
+    notifyListeners();
+    return result;
+  }
+
+  void applyWeeklyPlanDraft(PlanDraft draft) {
+    final Map<int, WorkoutSessionPlan> upcoming =
+        CoachPlanEngine.toUpcomingSessions(
+          draft: draft,
+          profile: _profile,
+          recentFeeling: _weeklySchedule.recentFeeling,
+        );
+    if (upcoming.isEmpty) {
+      return;
+    }
+    _weeklySchedule = _weeklySchedule.replaceUpcomingSessions(
+      upcomingByDay: upcoming,
+      source: draft.sourceLabel,
+    );
+    _selectedDayIndex = kTodayDayIndex;
+    _lastScheduleFeedback = '已应用到本周排期，今日训练同步更新';
+    _persistWeeklySchedule();
+    notifyListeners();
+  }
+
+  void saveByokConfig(ByokConfig config) {
+    _byokConfig = config;
+    _persistByokConfig();
+    notifyListeners();
+  }
+
+  void disableByok() {
+    _byokConfig = _byokConfig.copyWith(enabled: false);
+    _persistByokConfig();
     notifyListeners();
   }
 
@@ -320,5 +444,18 @@ class ShellController extends ChangeNotifier {
 
   void _persistProfile() {
     unawaited(_storage.setJson(_profileKey(_fixture.id), _profile.toJson()));
+  }
+
+  void _persistWeeklySchedule() {
+    unawaited(
+      _storage.setJson(
+        _weeklyScheduleKey(_fixture.id),
+        _weeklySchedule.toJson(),
+      ),
+    );
+  }
+
+  void _persistByokConfig() {
+    unawaited(_storage.setJson(_byokKey(_fixture.id), _byokConfig.toJson()));
   }
 }
