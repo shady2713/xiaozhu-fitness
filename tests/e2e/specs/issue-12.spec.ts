@@ -10,18 +10,32 @@ async function fillSemanticsInput(
   page: Page,
   identifier: string,
   value: string,
+  syncedValueId?: string,
 ): Promise<void> {
   const container: Locator = bySemanticsId(page, identifier);
   await expect(container).toBeVisible();
-  const innerInput = container.locator('input, textarea').first();
-  if ((await innerInput.count()) > 0) {
-    await innerInput.click();
-    await innerInput.fill(value);
-  } else {
-    await container.click();
-    await page.keyboard.press('ControlOrMeta+A');
-    await page.keyboard.type(value);
-  }
+
+  await expect(async () => {
+    const innerInput = container.locator('input:not([disabled]), textarea:not([disabled])').first();
+    if ((await innerInput.count()) > 0) {
+      await innerInput.click();
+      // Flutter Web attaches `form="flt-af-..."` asynchronously on the next engine frame
+      // after focus; wait briefly so `setEditingState` does not overwrite our filled text.
+      await expect(innerInput).toHaveAttribute('form', /.+/, { timeout: 1_500 }).catch(() => {});
+      await innerInput.fill('');
+      await innerInput.fill(value);
+      await expect(innerInput).toHaveValue(value, { timeout: 1_500 });
+    } else {
+      await container.click();
+      await page.keyboard.press('ControlOrMeta+A');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.insertText(value);
+    }
+
+    if (syncedValueId) {
+      await expect(bySemanticsId(page, syncedValueId)).toContainText(value, { timeout: 1_500 });
+    }
+  }).toPass({ timeout: 10_000, intervals: [200, 300, 500] });
 }
 
 test.describe('Issue #12: Manual Workout Plan Builder (Today + Profile Dual Entries, 168 Picker & Templates)', () => {
@@ -44,7 +58,12 @@ test.describe('Issue #12: Manual Workout Plan Builder (Today + Profile Dual Entr
       await restAddButton.click();
 
       await expect(bySemanticsId(page, 'plan-editor-page')).toBeVisible();
-      await fillSemanticsInput(page, 'plan-editor-title-input', '周四核心塑形');
+      await fillSemanticsInput(
+        page,
+        'plan-editor-title-input',
+        '周四核心塑形',
+        'plan-editor-title-value',
+      );
 
       // Open 168 exercise picker and select 2 core exercises
       await bySemanticsId(page, 'plan-editor-open-picker-button').click();

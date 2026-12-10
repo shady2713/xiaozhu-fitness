@@ -281,7 +281,27 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
                             }),
                           ),
                           const SizedBox(height: XzSpacing.sp4),
-                          Text('课表名称', style: theme.textTheme.titleSmall),
+                          Row(
+                            children: <Widget>[
+                              Text('课表名称', style: theme.textTheme.titleSmall),
+                              const SizedBox(width: XzSpacing.sp2),
+                              Expanded(
+                                child: Semantics(
+                                  identifier: 'plan-editor-title-value',
+                                  container: true,
+                                  child: Text(
+                                    _titleController.text.trim().isEmpty
+                                        ? '默认：周${kWeekDayLabels[widget.initialDayIndex]}自定义训练'
+                                        : _titleController.text.trim(),
+                                    style: theme.textTheme.bodySmall,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.right,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                           const SizedBox(height: XzSpacing.sp2),
                           Semantics(
                             identifier: 'plan-editor-title-input',
@@ -289,12 +309,31 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
                             child: TextField(
                               controller: _titleController,
                               maxLength: 24,
+                              onChanged: (_) => setState(() {}),
                               decoration: InputDecoration(
                                 hintText:
                                     '如：周${kWeekDayLabels[widget.initialDayIndex]}核心塑形',
                                 counterText: '',
                                 filled: true,
                                 fillColor: xzColors.card,
+                                suffixIcon: _titleController.text.isNotEmpty
+                                    ? Semantics(
+                                        identifier: 'plan-editor-title-clear',
+                                        button: true,
+                                        label: '清空课表名称',
+                                        container: true,
+                                        child: IconButton(
+                                          onPressed: () {
+                                            _titleController.clear();
+                                            setState(() {});
+                                          },
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      )
+                                    : null,
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 14,
                                   vertical: 12,
