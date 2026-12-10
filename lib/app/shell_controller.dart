@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../features/coach/byok_client.dart';
 import '../features/coach/coach_plan_engine.dart';
+import '../features/plan/plan_templates.dart';
 import '../features/plan/weekly_plan_state.dart';
 import '../fixtures/fitness_fixtures.dart';
 import '../shared/models/fitness_models.dart';
@@ -450,6 +451,43 @@ class ShellController extends ChangeNotifier {
 
   WeeklyScheduleActionResult moveDayToToday(int sourceDayIndex) =>
       _commitScheduleAction(_weeklySchedule.moveDayToToday(sourceDayIndex));
+
+  WeeklyScheduleActionResult saveManualDayPlan({
+    required Set<int> dayIndices,
+    required String title,
+    required List<String> exerciseIds,
+    required int setsPerExercise,
+    int? primaryDayIndex,
+  }) {
+    return _commitScheduleAction(
+      _weeklySchedule.upsertSessionForDays(
+        dayIndices: dayIndices,
+        title: title,
+        exerciseIds: exerciseIds,
+        setsPerExercise: setsPerExercise,
+        intensity: _profile.intensity,
+        primaryDayIndex: primaryDayIndex,
+      ),
+    );
+  }
+
+  WeeklyScheduleActionResult setDayAsRest(int dayIndex) =>
+      _commitScheduleAction(_weeklySchedule.setDayAsRest(dayIndex));
+
+  WeeklyScheduleActionResult applyManualPlanTemplate(
+    ManualPlanTemplate template,
+  ) {
+    final Map<int, WorkoutSessionPlan> sessions = template.buildSessions(
+      intensity: _profile.intensity,
+      recentFeeling: _weeklySchedule.recentFeeling,
+    );
+    return _commitScheduleAction(
+      _weeklySchedule.applyTemplateSchedule(
+        sessionsByDay: sessions,
+        templateTitle: template.title,
+      ),
+    );
+  }
 
   WeeklyScheduleActionResult _commitScheduleAction(
     WeeklyScheduleActionResult result,

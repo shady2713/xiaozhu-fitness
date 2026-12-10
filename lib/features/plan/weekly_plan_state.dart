@@ -259,6 +259,148 @@ class WeeklyScheduleState {
     );
   }
 
+  String get summaryLabel => '每周 $plannedCount 练 · $source';
+
+  WeeklyScheduleActionResult upsertSessionForDays({
+    required Set<int> dayIndices,
+    required String title,
+    required List<String> exerciseIds,
+    required int setsPerExercise,
+    required TrainingIntensity intensity,
+    int? primaryDayIndex,
+    String source = '自定义计划',
+  }) {
+    final List<int> validDays =
+        dayIndices.where((int d) => d >= 0 && d < 7).toSet().toList()..sort();
+    if (validDays.isEmpty) {
+      return WeeklyScheduleActionResult(
+        schedule: this,
+        message: '请至少选择一天训练日',
+        changed: false,
+      );
+    }
+
+    final List<String> validExercises = <String>[];
+    for (final String id in exerciseIds) {
+      if (ExerciseCatalog.byId(id) != null && !validExercises.contains(id)) {
+        validExercises.add(id);
+      }
+    }
+    if (validExercises.isEmpty) {
+      return WeeklyScheduleActionResult(
+        schedule: this,
+        message: '请至少从动作库选择 1 个动作',
+        changed: false,
+      );
+    }
+
+    final int clampedSets = setsPerExercise.clamp(1, 6);
+    final int estimatedMins = estimateSessionMinutes(
+      exerciseCount: validExercises.length,
+      setsPerExercise: clampedSets,
+      intensity: intensity,
+      recentFeeling: recentFeeling,
+    );
+    final int targetPrimary =
+        primaryDayIndex != null && validDays.contains(primaryDayIndex)
+        ? primaryDayIndex
+        : validDays.first;
+    final String cleanTitle = title.trim().isEmpty
+        ? '周${kWeekDayLabels[targetPrimary]}自定义训练'
+        : title.trim();
+
+    final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
+      days,
+    );
+    for (final int day in validDays) {
+      updated[day] = WorkoutSessionPlan(
+        dayIndex: day,
+        title: cleanTitle,
+        estimatedMinutes: estimatedMins,
+        exerciseIds: List<String>.unmodifiable(validExercises),
+        setsPerExercise: clampedSets,
+      );
+    }
+
+    final String dayText = validDays.length == 1
+        ? '周${kWeekDayLabels[validDays.first]}'
+        : '${validDays.length} 个训练日';
+
+    return WeeklyScheduleActionResult(
+      schedule: copyWith(days: updated, source: source, planApplied: true),
+      message: '已保存「$cleanTitle」至$dayText',
+      changed: true,
+      nextSelectedDayIndex: targetPrimary,
+    );
+  }
+
+  WeeklyScheduleActionResult setDayAsRest(
+    int dayIndex, {
+    String source = '自定义计划',
+  }) {
+    if (dayIndex < 0 || dayIndex >= 7) {
+      return WeeklyScheduleActionResult(
+        schedule: this,
+        message: '日期无效',
+        changed: false,
+      );
+    }
+    if (days[dayIndex] == null) {
+      return WeeklyScheduleActionResult(
+        schedule: this,
+        message: '周${kWeekDayLabels[dayIndex]}本来就是休息日',
+        changed: false,
+      );
+    }
+
+    final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
+      days,
+    );
+    updated[dayIndex] = null;
+
+    return WeeklyScheduleActionResult(
+      schedule: copyWith(days: updated, source: source, planApplied: true),
+      message: '周${kWeekDayLabels[dayIndex]}已设为休息日',
+      changed: true,
+      nextSelectedDayIndex: dayIndex,
+    );
+  }
+
+  WeeklyScheduleActionResult applyTemplateSchedule({
+    required Map<int, WorkoutSessionPlan> sessionsByDay,
+    required String templateTitle,
+    String source = '自定义计划',
+  }) {
+    if (sessionsByDay.isEmpty) {
+      return WeeklyScheduleActionResult(
+        schedule: this,
+        message: '模板内容为空，未应用',
+        changed: false,
+      );
+    }
+
+    final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.filled(
+      7,
+      null,
+    );
+    sessionsByDay.forEach((int dayIndex, WorkoutSessionPlan session) {
+      if (dayIndex >= 0 && dayIndex < 7 && session.exerciseIds.isNotEmpty) {
+        updated[dayIndex] = _withDayIndex(session, dayIndex);
+      }
+    });
+
+    final int focusDay = updated[kTodayDayIndex] != null
+        ? kTodayDayIndex
+        : updated.indexWhere((WorkoutSessionPlan? s) => s != null);
+
+    return WeeklyScheduleActionResult(
+      schedule: copyWith(days: updated, source: source, planApplied: true),
+      message: '已套用「$templateTitle」，可随时继续微调',
+      changed: true,
+      nextSelectedDayIndex: focusDay >= 0 ? focusDay : kTodayDayIndex,
+    );
+  }
+
   WeeklyScheduleState replaceUpcomingSessions({
     required Map<int, WorkoutSessionPlan> upcomingByDay,
     required String source,

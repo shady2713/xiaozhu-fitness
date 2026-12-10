@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_theme.dart';
@@ -5,6 +7,7 @@ import '../../app/shell_controller.dart';
 import '../../shared/models/fitness_models.dart';
 import '../../shared/widgets/xz_avatar.dart';
 import '../../shared/widgets/xz_option_widgets.dart';
+import '../plan/plan_manager_page.dart';
 import 'byok_sheet.dart';
 import 'profile_sheets.dart';
 
@@ -187,6 +190,15 @@ class ProfilePage extends StatelessWidget {
           XzGroupedCard(
             children: <Widget>[
               _ProfileActionRow(
+                semanticsId: 'profile-my-plan-row',
+                icon: Icons.calendar_month_rounded,
+                title: '我的训练计划',
+                value: controller.weeklySchedule.summaryLabel,
+                onTap: () => unawaited(
+                  openPlanManagerPage(context, controller: controller),
+                ),
+              ),
+              _ProfileActionRow(
                 semanticsId: 'profile-row-goal',
                 icon: Icons.track_changes_rounded,
                 title: '目标与强度',
@@ -366,7 +378,7 @@ class _ProfileActionRow extends StatelessWidget {
                 if (value != null && value!.isNotEmpty) ...<Widget>[
                   const SizedBox(width: XzSpacing.sp2),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 128),
+                    constraints: const BoxConstraints(maxWidth: 156),
                     child: Text(
                       value!,
                       style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
