@@ -63,6 +63,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/exercises/
+  fonts:
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-Regular.otf
+          weight: 400
+        - asset: assets/fonts/NotoSansSC-Bold.otf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

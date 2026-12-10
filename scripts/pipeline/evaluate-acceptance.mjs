@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  enrichPrFilesWithTreeModes,
   evaluateAcceptance,
   parseWorkOrderContract,
 } from './contract-lib.mjs';
@@ -48,6 +49,7 @@ function buildMarkdownSummary({ verdict, issueNumber, contractVersion, headSha, 
     '',
     `- 关联契约：Issue #${issueNumber}（v${contractVersion}）｜ \`${headSha.slice(0, 7)}\` → \`${baseSha.slice(0, 7)}\` ｜ [查看本次验收 Run 与截图/录屏 Artifact](${runUrl})`,
     `- 范围与老测试硬校验：${verdict.checks.scopeClean ? '通过' : '失败'}`,
+    `- PR Head SHA 一致性核对：${verdict.checks.headShaConsistent ? '通过' : '失败'}`,
     `- 代码洁净与 Diff 规模：${verdict.checks.hygieneClean ? '通过' : '失败'} ｜ 改动 ${verdict.diffSummary.fileCount} 个文件（+${verdict.diffSummary.totalAdditions} / -${verdict.diffSummary.totalDeletions}，${bloatLabel}）`,
     `- 既有全量 UI 回归套件：基线 ${verdict.regressionSummary.baselinePassed}/${verdict.regressionSummary.baselineTotal} ｜ 候选 ${verdict.regressionSummary.candidatePassed}/${verdict.regressionSummary.candidateTotal}`,
     '',
@@ -79,6 +81,9 @@ function buildMarkdownSummary({ verdict, issueNumber, contractVersion, headSha, 
 async function main() {
   const issueJsonPath = process.env.INPUT_ISSUE_JSON;
   const prFilesJsonPath = process.env.INPUT_PR_FILES_JSON;
+  const prJsonPath = process.env.INPUT_PR_JSON || '';
+  const headTreeJsonPath = process.env.INPUT_HEAD_TREE_JSON || '';
+  const baseTreeJsonPath = process.env.INPUT_BASE_TREE_JSON || '';
   const baselineDir = process.env.INPUT_BASELINE_DIR;
   const candidateDir = process.env.INPUT_CANDIDATE_DIR;
   const outputDir = process.env.OUTPUT_DIR;
@@ -88,7 +93,12 @@ async function main() {
   }
 
   const issue = await readJsonSafe(issueJsonPath, {});
-  const prFiles = await readJsonSafe(prFilesJsonPath, []);
+  const rawPrFiles = await readJsonSafe(prFilesJsonPath, []);
+  const livePr = prJsonPath ? await readJsonSafe(prJsonPath, {}) : {};
+  const headTree = headTreeJsonPath ? await readJsonSafe(headTreeJsonPath, null) : null;
+  const baseTree = baseTreeJsonPath ? await readJsonSafe(baseTreeJsonPath, null) : null;
+  const prFiles = enrichPrFilesWithTreeModes(rawPrFiles, headTree, baseTree);
+
   const baselinePlaywrightJson = await readJsonSafe(
     path.join(baselineDir, 'playwright-results.json'),
     {},
@@ -99,7 +109,7 @@ async function main() {
   );
   const candidateMeta = await readJsonSafe(
     path.join(candidateDir, 'candidate-meta.json'),
-    { hygienePassed: false, mergeConflict: false },
+    { hygienePassed: false, mergeConflict: false, testedHeadSha: '' },
   );
 
   const baselineFiles = await listFilesRecursive(baselineDir);
@@ -107,6 +117,9 @@ async function main() {
 
   const contract = parseWorkOrderContract(issue.body || '');
   const issueNumber = Number(process.env.ISSUE_NUMBER || issue.number || 0);
+  const expectedHeadSha = process.env.PR_HEAD_SHA || '';
+  const testedHeadSha = process.env.TESTED_HEAD_SHA || candidateMeta.testedHeadSha || '';
+  const livePrHeadSha = process.env.LIVE_PR_HEAD_SHA || livePr?.head?.sha || '';
 
   const verdict = evaluateAcceptance({
     contract,
@@ -118,13 +131,17 @@ async function main() {
     candidateFiles,
     candidateHygienePassed: Boolean(candidateMeta.hygienePassed),
     mergeConflict: Boolean(candidateMeta.mergeConflict),
+    expectedHeadSha,
+    testedHeadSha,
+    livePrHeadSha,
+    treeTruncated: Boolean(headTree?.truncated || baseTree?.truncated),
   });
 
   const summary = buildMarkdownSummary({
     verdict,
     issueNumber,
     contractVersion: contract.version,
-    headSha: process.env.PR_HEAD_SHA || 'unknown',
+    headSha: expectedHeadSha || 'unknown',
     baseSha: process.env.PR_BASE_SHA || 'unknown',
     runUrl: process.env.WORKFLOW_RUN_URL || '',
   });

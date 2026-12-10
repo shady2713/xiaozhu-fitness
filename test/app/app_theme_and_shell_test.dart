@@ -19,6 +19,10 @@ void main() {
     expect(dark.colorScheme.surface, const Color(0xFF1A1411));
     expect(dark.colorScheme.primary, const Color(0xFFFFB296));
     expect(dark.colorScheme.onSurface, const Color(0xFFF7EEE7));
+    expect(light.textTheme.bodyMedium?.fontFamily, kXiaozhuFontFamily);
+    expect(light.textTheme.headlineLarge?.fontFamily, kXiaozhuFontFamily);
+    expect(dark.textTheme.bodyMedium?.fontFamily, kXiaozhuFontFamily);
+    expect(dark.textTheme.headlineLarge?.fontFamily, kXiaozhuFontFamily);
 
     final XzColors? lightExt = light.extension<XzColors>();
     final XzColors? darkExt = dark.extension<XzColors>();
