@@ -10,6 +10,48 @@ const int kTodayDayIndex = 2;
 const List<String> kWeekDayLabels = <String>['一', '二', '三', '四', '五', '六', '日'];
 const List<int> kWeekDayDates = <int>[7, 8, 9, 10, 11, 12, 13];
 
+DateTime defaultFixtureNow() => DateTime(2026, 12, 9);
+
+int dayIndexFromDate(DateTime date) => (date.weekday - 1).clamp(0, 6);
+
+String formatDateIso(DateTime date) {
+  final String y = date.year.toString().padLeft(4, '0');
+  final String m = date.month.toString().padLeft(2, '0');
+  final String d = date.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
+String formatTodayHeading(DateTime date) {
+  final int dayIdx = dayIndexFromDate(date);
+  return '${date.month} 月 ${date.day} 日 · 周${kWeekDayLabels[dayIdx]}';
+}
+
+List<DateTime> weekDatesFor(DateTime reference) {
+  final int offsetFromMonday = dayIndexFromDate(reference);
+  return List<DateTime>.generate(
+    7,
+    (int i) => DateTime(
+      reference.year,
+      reference.month,
+      reference.day - offsetFromMonday + i,
+    ),
+    growable: false,
+  );
+}
+
+List<int> weekDayNumbersFor(DateTime reference) {
+  return weekDatesFor(reference)
+      .map((DateTime d) => d.day)
+      .toList(growable: false);
+}
+
+String formatWeekLabel(DateTime reference) {
+  final List<DateTime> dates = weekDatesFor(reference);
+  final DateTime monday = dates.first;
+  final DateTime sunday = dates.last;
+  return '本周 ${monday.month}/${monday.day} – ${sunday.month}/${sunday.day}';
+}
+
 @immutable
 class WeeklyScheduleActionResult {
   const WeeklyScheduleActionResult({
@@ -36,7 +78,10 @@ class WeeklyScheduleState {
     this.recentFeeling,
   });
 
-  factory WeeklyScheduleState.fromFixture(FitnessShellFixture fixture) {
+  factory WeeklyScheduleState.fromFixture(
+    FitnessShellFixture fixture, {
+    DateTime? referenceDate,
+  }) {
     final List<WorkoutSessionPlan?> slots = List<WorkoutSessionPlan?>.filled(
       7,
       null,
@@ -46,14 +91,19 @@ class WeeklyScheduleState {
         slots[session.dayIndex] = session;
       }
     }
+    final Set<int> validCompleted = fixture.completedDayIndices
+        .where((int d) => d >= 0 && d < 7 && slots[d] != null)
+        .toSet();
     final String? latestFeeling = fixture.sampleLogs.isNotEmpty
         ? fixture.sampleLogs.last.feeling
         : null;
     return WeeklyScheduleState(
-      weekLabel: fixture.sampleWeekPlan.weekLabel,
+      weekLabel: referenceDate != null
+          ? formatWeekLabel(referenceDate)
+          : fixture.sampleWeekPlan.weekLabel,
       source: fixture.sampleWeekPlan.source,
       days: List<WorkoutSessionPlan?>.unmodifiable(slots),
-      completedDays: Set<int>.unmodifiable(fixture.completedDayIndices),
+      completedDays: Set<int>.unmodifiable(validCompleted),
       recentFeeling: latestFeeling,
     );
   }
@@ -112,13 +162,15 @@ class WeeklyScheduleState {
       }
     }
 
-    final Set<int> parsedCompleted = json['completedDays'] is List<dynamic>
-        ? (json['completedDays'] as List<dynamic>)
-              .whereType<num>()
-              .map((num n) => n.round())
-              .where((int d) => d >= 0 && d < 7)
-              .toSet()
-        : fallback.completedDays;
+    final Set<int> parsedCompleted =
+        (json['completedDays'] is List<dynamic>
+                ? (json['completedDays'] as List<dynamic>)
+                      .whereType<num>()
+                      .map((num n) => n.round())
+                      .toSet()
+                : fallback.completedDays)
+            .where((int d) => d >= 0 && d < 7 && parsedDays[d] != null)
+            .toSet();
 
     return WeeklyScheduleState(
       weekLabel: json['weekLabel'] is String
@@ -152,7 +204,17 @@ class WeeklyScheduleState {
     return days[dayIndex];
   }
 
-  bool isDayCompleted(int dayIndex) => completedDays.contains(dayIndex);
+  bool isDayCompleted(int dayIndex) =>
+      sessionForDay(dayIndex) != null && completedDays.contains(dayIndex);
+
+  int? get firstRestDayIndex {
+    for (int i = 0; i < days.length; i += 1) {
+      if (days[i] == null) {
+        return i;
+      }
+    }
+    return null;
+  }
 
   int get plannedCount =>
       days.where((WorkoutSessionPlan? session) => session != null).length;
@@ -160,15 +222,18 @@ class WeeklyScheduleState {
   int get completedCount {
     int count = 0;
     for (int i = 0; i < days.length; i += 1) {
-      if (days[i] != null && completedDays.contains(i)) {
+      if (isDayCompleted(i)) {
         count += 1;
       }
     }
     return count;
   }
 
-  WeeklyScheduleActionResult postponeToday() {
-    final WorkoutSessionPlan? todaySession = sessionForDay(kTodayDayIndex);
+  WeeklyScheduleActionResult postponeToday({
+    int todayDayIndex = kTodayDayIndex,
+  }) {
+    final int safeToday = todayDayIndex.clamp(0, 6);
+    final WorkoutSessionPlan? todaySession = sessionForDay(safeToday);
     if (todaySession == null) {
       return WeeklyScheduleActionResult(
         schedule: this,
@@ -176,14 +241,14 @@ class WeeklyScheduleState {
         changed: false,
       );
     }
-    if (isDayCompleted(kTodayDayIndex)) {
+    if (isDayCompleted(safeToday)) {
       return WeeklyScheduleActionResult(
         schedule: this,
         message: '今日训练已完成，无需顺延',
         changed: false,
       );
     }
-    const int targetDay = kTodayDayIndex + 1;
+    final int targetDay = safeToday + 1;
     if (targetDay >= 7 || isDayCompleted(targetDay)) {
       return WeeklyScheduleActionResult(
         schedule: this,
@@ -196,30 +261,34 @@ class WeeklyScheduleState {
       days,
     );
     final WorkoutSessionPlan? tomorrowSession = updated[targetDay];
-    updated[kTodayDayIndex] = tomorrowSession == null
+    updated[safeToday] = tomorrowSession == null
         ? null
-        : _withDayIndex(tomorrowSession, kTodayDayIndex);
+        : _withDayIndex(tomorrowSession, safeToday);
     updated[targetDay] = _withDayIndex(todaySession, targetDay);
 
     return WeeklyScheduleActionResult(
       schedule: copyWith(days: updated),
       message: '「${todaySession.title}」已顺延到周${kWeekDayLabels[targetDay]}',
       changed: true,
-      nextSelectedDayIndex: kTodayDayIndex,
+      nextSelectedDayIndex: safeToday,
     );
   }
 
-  WeeklyScheduleActionResult moveDayToToday(int sourceDayIndex) {
+  WeeklyScheduleActionResult moveDayToToday(
+    int sourceDayIndex, {
+    int todayDayIndex = kTodayDayIndex,
+  }) {
+    final int safeToday = todayDayIndex.clamp(0, 6);
     if (sourceDayIndex < 0 ||
         sourceDayIndex >= 7 ||
-        sourceDayIndex == kTodayDayIndex) {
+        sourceDayIndex == safeToday) {
       return WeeklyScheduleActionResult(
         schedule: this,
         message: '当前已在今日训练视图',
         changed: false,
       );
     }
-    if (isDayCompleted(kTodayDayIndex)) {
+    if (isDayCompleted(safeToday)) {
       return WeeklyScheduleActionResult(
         schedule: this,
         message: '今天已经练过啦，这一课留在原处',
@@ -245,8 +314,8 @@ class WeeklyScheduleState {
     final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
       days,
     );
-    final WorkoutSessionPlan? todaySession = updated[kTodayDayIndex];
-    updated[kTodayDayIndex] = _withDayIndex(sourceSession, kTodayDayIndex);
+    final WorkoutSessionPlan? todaySession = updated[safeToday];
+    updated[safeToday] = _withDayIndex(sourceSession, safeToday);
     updated[sourceDayIndex] = todaySession == null
         ? null
         : _withDayIndex(todaySession, sourceDayIndex);
@@ -255,7 +324,7 @@ class WeeklyScheduleState {
       schedule: copyWith(days: updated),
       message: '「${sourceSession.title}」已移到今天',
       changed: true,
-      nextSelectedDayIndex: kTodayDayIndex,
+      nextSelectedDayIndex: safeToday,
     );
   }
 
@@ -305,30 +374,52 @@ class WeeklyScheduleState {
         primaryDayIndex != null && validDays.contains(primaryDayIndex)
         ? primaryDayIndex
         : validDays.first;
-    final String cleanTitle = title.trim().isEmpty
-        ? '周${kWeekDayLabels[targetPrimary]}自定义训练'
-        : title.trim();
+    final String trimmedTitle = title.trim();
 
     final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
       days,
     );
+    final Set<int> nextCompleted = Set<int>.from(completedDays);
     for (final int day in validDays) {
-      updated[day] = WorkoutSessionPlan(
+      final String dayTitle = trimmedTitle.isEmpty
+          ? '周${kWeekDayLabels[day]}自定义训练'
+          : trimmedTitle;
+      final WorkoutSessionPlan nextSession = WorkoutSessionPlan(
         dayIndex: day,
-        title: cleanTitle,
+        title: dayTitle,
         estimatedMinutes: estimatedMins,
         exerciseIds: List<String>.unmodifiable(validExercises),
         setsPerExercise: clampedSets,
       );
+      final WorkoutSessionPlan? previous = days[day];
+      final bool contentChanged =
+          previous == null ||
+          previous.title != nextSession.title ||
+          previous.setsPerExercise != nextSession.setsPerExercise ||
+          !listEquals(previous.exerciseIds, nextSession.exerciseIds);
+      updated[day] = nextSession;
+      if (contentChanged) {
+        nextCompleted.remove(day);
+      }
     }
 
     final String dayText = validDays.length == 1
         ? '周${kWeekDayLabels[validDays.first]}'
         : '${validDays.length} 个训练日';
+    final String feedbackMessage = trimmedTitle.isNotEmpty
+        ? '已保存「$trimmedTitle」至$dayText'
+        : validDays.length == 1
+        ? '已保存「周${kWeekDayLabels[validDays.first]}自定义训练」至$dayText'
+        : '已按星期生成并保存 ${validDays.length} 个自定义训练';
 
     return WeeklyScheduleActionResult(
-      schedule: copyWith(days: updated, source: source, planApplied: true),
-      message: '已保存「$cleanTitle」至$dayText',
+      schedule: copyWith(
+        days: updated,
+        completedDays: nextCompleted,
+        source: source,
+        planApplied: true,
+      ),
+      message: feedbackMessage,
       changed: true,
       nextSelectedDayIndex: targetPrimary,
     );
@@ -353,14 +444,24 @@ class WeeklyScheduleState {
       );
     }
 
+    final bool wasCompleted = isDayCompleted(dayIndex);
     final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
       days,
     );
     updated[dayIndex] = null;
+    final Set<int> nextCompleted = Set<int>.from(completedDays)
+      ..remove(dayIndex);
 
     return WeeklyScheduleActionResult(
-      schedule: copyWith(days: updated, source: source, planApplied: true),
-      message: '周${kWeekDayLabels[dayIndex]}已设为休息日',
+      schedule: copyWith(
+        days: updated,
+        completedDays: nextCompleted,
+        source: source,
+        planApplied: true,
+      ),
+      message: wasCompleted
+          ? '周${kWeekDayLabels[dayIndex]}已设为休息日，历史训练记录已保留'
+          : '周${kWeekDayLabels[dayIndex]}已设为休息日',
       changed: true,
       nextSelectedDayIndex: dayIndex,
     );
@@ -370,6 +471,7 @@ class WeeklyScheduleState {
     required Map<int, WorkoutSessionPlan> sessionsByDay,
     required String templateTitle,
     String source = '自定义计划',
+    int todayDayIndex = kTodayDayIndex,
   }) {
     if (sessionsByDay.isEmpty) {
       return WeeklyScheduleActionResult(
@@ -379,6 +481,7 @@ class WeeklyScheduleState {
       );
     }
 
+    final int safeToday = todayDayIndex.clamp(0, 6);
     final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.filled(
       7,
       null,
@@ -389,27 +492,34 @@ class WeeklyScheduleState {
       }
     });
 
-    final int focusDay = updated[kTodayDayIndex] != null
-        ? kTodayDayIndex
+    final int focusDay = updated[safeToday] != null
+        ? safeToday
         : updated.indexWhere((WorkoutSessionPlan? s) => s != null);
 
     return WeeklyScheduleActionResult(
-      schedule: copyWith(days: updated, source: source, planApplied: true),
+      schedule: copyWith(
+        days: updated,
+        completedDays: const <int>{},
+        source: source,
+        planApplied: true,
+      ),
       message: '已套用「$templateTitle」，可随时继续微调',
       changed: true,
-      nextSelectedDayIndex: focusDay >= 0 ? focusDay : kTodayDayIndex,
+      nextSelectedDayIndex: focusDay >= 0 ? focusDay : safeToday,
     );
   }
 
   WeeklyScheduleState replaceUpcomingSessions({
     required Map<int, WorkoutSessionPlan> upcomingByDay,
     required String source,
+    int todayDayIndex = kTodayDayIndex,
   }) {
+    final int safeToday = todayDayIndex.clamp(0, 6);
     final List<WorkoutSessionPlan?> updated = List<WorkoutSessionPlan?>.from(
       days,
     );
-    for (int i = kTodayDayIndex; i < 7; i += 1) {
-      if (completedDays.contains(i)) {
+    for (int i = safeToday; i < 7; i += 1) {
+      if (isDayCompleted(i)) {
         continue;
       }
       final WorkoutSessionPlan? incoming = upcomingByDay[i];
@@ -426,15 +536,18 @@ class WeeklyScheduleState {
     bool? planApplied,
     String? recentFeeling,
   }) {
+    final List<WorkoutSessionPlan?> nextDays = days != null
+        ? List<WorkoutSessionPlan?>.unmodifiable(days)
+        : this.days;
+    final Set<int> rawCompleted = completedDays ?? this.completedDays;
+    final Set<int> sanitizedCompleted = rawCompleted
+        .where((int d) => d >= 0 && d < nextDays.length && nextDays[d] != null)
+        .toSet();
     return WeeklyScheduleState(
       weekLabel: weekLabel ?? this.weekLabel,
       source: source ?? this.source,
-      days: days != null
-          ? List<WorkoutSessionPlan?>.unmodifiable(days)
-          : this.days,
-      completedDays: completedDays != null
-          ? Set<int>.unmodifiable(completedDays)
-          : this.completedDays,
+      days: nextDays,
+      completedDays: Set<int>.unmodifiable(sanitizedCompleted),
       planApplied: planApplied ?? this.planApplied,
       recentFeeling: recentFeeling ?? this.recentFeeling,
     );

@@ -49,11 +49,32 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
     _showTemplates = widget.initialShowTemplates;
   }
 
+  Future<void> _openCreatePlan() async {
+    final int initialDay =
+        widget.controller.weeklySchedule.firstRestDayIndex ??
+        widget.controller.selectedDayIndex;
+    final bool? saved = await openDayPlanEditor(
+      context,
+      controller: widget.controller,
+      initialDayIndex: initialDay,
+      mode: PlanEditorMode.create,
+    );
+    if (saved == true && mounted) {
+      setState(() {
+        _localFeedback = widget.controller.lastScheduleFeedback;
+        _showTemplates = false;
+      });
+    }
+  }
+
   Future<void> _openEditorForDay(int dayIndex) async {
+    final bool hasSession =
+        widget.controller.weeklySchedule.sessionForDay(dayIndex) != null;
     final bool? saved = await openDayPlanEditor(
       context,
       controller: widget.controller,
       initialDayIndex: dayIndex,
+      mode: hasSession ? PlanEditorMode.edit : null,
     );
     if (saved == true && mounted) {
       setState(() {
@@ -97,6 +118,8 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
         final XzShadows xzShadows = context.xzShadows;
         final WeeklyScheduleState schedule = widget.controller.weeklySchedule;
         final UserProfile profile = widget.controller.profile;
+        final int todayIndex = widget.controller.todayDayIndex;
+        final List<int> weekDayDates = widget.controller.currentWeekDayDates;
 
         return Scaffold(
           appBar: AppBar(
@@ -165,7 +188,7 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
                                           CrossAxisAlignment.start,
                                       children: <Widget>[
                                         Text(
-                                          schedule.weekLabel,
+                                          widget.controller.currentWeekLabel,
                                           style: theme.textTheme.bodySmall,
                                         ),
                                         const SizedBox(height: 2),
@@ -215,13 +238,9 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
                                 button: true,
                                 container: true,
                                 child: FilledButton.icon(
-                                  onPressed: () => unawaited(
-                                    _openEditorForDay(
-                                      widget.controller.selectedDayIndex,
-                                    ),
-                                  ),
+                                  onPressed: () => unawaited(_openCreatePlan()),
                                   icon: const Icon(Icons.add_rounded, size: 18),
-                                  label: const Text('+ 新建 / 编排计划'),
+                                  label: const Text('新建计划'),
                                 ),
                               ),
                             ],
@@ -319,6 +338,8 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
                                 ),
                                 child: _WeekDayPlanCard(
                                   dayIndex: dayIndex,
+                                  todayDayIndex: todayIndex,
+                                  dayOfMonth: weekDayDates[dayIndex],
                                   session: schedule.sessionForDay(dayIndex),
                                   isCompleted: schedule.isDayCompleted(
                                     dayIndex,
@@ -346,6 +367,8 @@ class _PlanManagerPageState extends State<PlanManagerPage> {
 class _WeekDayPlanCard extends StatelessWidget {
   const _WeekDayPlanCard({
     required this.dayIndex,
+    required this.todayDayIndex,
+    required this.dayOfMonth,
     required this.session,
     required this.isCompleted,
     required this.onEdit,
@@ -353,6 +376,8 @@ class _WeekDayPlanCard extends StatelessWidget {
   });
 
   final int dayIndex;
+  final int todayDayIndex;
+  final int dayOfMonth;
   final WorkoutSessionPlan? session;
   final bool isCompleted;
   final VoidCallback onEdit;
@@ -363,7 +388,7 @@ class _WeekDayPlanCard extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     final XzColors xzColors = context.xzColors;
-    final bool isToday = dayIndex == kTodayDayIndex;
+    final bool isToday = dayIndex == todayDayIndex;
     final WorkoutSessionPlan? activeSession = session;
 
     return Semantics(
@@ -410,7 +435,7 @@ class _WeekDayPlanCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '${kWeekDayDates[dayIndex]}日',
+                        '$dayOfMonth日',
                         style: xzTabular(theme.textTheme.labelMedium).copyWith(
                           color: isToday
                               ? xzColors.onPrimarySoft
@@ -429,29 +454,37 @@ class _WeekDayPlanCard extends StatelessWidget {
                       Row(
                         children: <Widget>[
                           Flexible(
-                            child: Text(
-                              activeSession?.title ?? '休息日',
-                              style: theme.textTheme.titleSmall,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: Semantics(
+                              identifier: 'plan-day-title-$dayIndex',
+                              container: true,
+                              child: Text(
+                                activeSession?.title ?? '休息日',
+                                style: theme.textTheme.titleSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
-                          if (isCompleted) ...<Widget>[
+                          if (activeSession != null && isCompleted) ...<Widget>[
                             const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: xzColors.secondarySoft,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                '已完成',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: xzColors.onSecondarySoft,
-                                  fontWeight: FontWeight.w700,
+                            Semantics(
+                              identifier: 'plan-day-completed-$dayIndex',
+                              container: true,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: xzColors.secondarySoft,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '已完成',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: xzColors.onSecondarySoft,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),

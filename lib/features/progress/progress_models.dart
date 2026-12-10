@@ -5,7 +5,8 @@ import '../../shared/models/fitness_models.dart';
 import '../../shared/widgets/muscle_map/muscle_map_geometry.dart';
 import '../exercises/exercise_catalog.dart';
 import '../exercises/exercise_models.dart';
-import '../plan/weekly_plan_state.dart';
+
+const int kWeightHistoryMaxDays = 28;
 
 @immutable
 class MuscleHeatState {
@@ -50,11 +51,67 @@ class WeightTrendSummary {
     required this.latestWeightKg,
     required this.deltaKg,
     required this.label,
+    this.recordDays = 0,
+    this.windowLabel = '近 2–4 周趋势',
   });
 
   final double latestWeightKg;
   final double deltaKg;
   final String label;
+  final int recordDays;
+  final String windowLabel;
+}
+
+List<WeightEntry> normalizeWeightEntries(
+  List<WeightEntry> entries, {
+  int maxDays = kWeightHistoryMaxDays,
+}) {
+  final Map<String, WeightEntry> byDate = <String, WeightEntry>{};
+  for (final WeightEntry entry in entries) {
+    final String key = entry.dateIso.trim();
+    if (key.isEmpty ||
+        !entry.weightKg.isFinite ||
+        entry.weightKg < 30 ||
+        entry.weightKg > 250) {
+      continue;
+    }
+    byDate[key] = WeightEntry(
+      dateIso: key,
+      weightKg: double.parse(entry.weightKg.toStringAsFixed(1)),
+    );
+  }
+  final List<WeightEntry> sorted = byDate.values.toList()
+    ..sort((WeightEntry a, WeightEntry b) => a.dateIso.compareTo(b.dateIso));
+  if (sorted.length > maxDays) {
+    return List<WeightEntry>.unmodifiable(
+      sorted.sublist(sorted.length - maxDays),
+    );
+  }
+  return List<WeightEntry>.unmodifiable(sorted);
+}
+
+List<WeightEntry> upsertWeightEntry(
+  List<WeightEntry> entries,
+  WeightEntry incoming, {
+  int maxDays = kWeightHistoryMaxDays,
+}) {
+  return normalizeWeightEntries(<WeightEntry>[
+    ...entries,
+    incoming,
+  ], maxDays: maxDays);
+}
+
+String formatShortMonthDay(String dateIso) {
+  final List<String> parts = dateIso.split('-');
+  if (parts.length != 3) {
+    return dateIso;
+  }
+  final int? month = int.tryParse(parts[1]);
+  final int? day = int.tryParse(parts[2]);
+  if (month == null || day == null) {
+    return dateIso;
+  }
+  return '$month/$day';
 }
 
 MuscleHeatState computeMuscleHeatState(ShellController controller) {
@@ -69,9 +126,10 @@ MuscleHeatState computeMuscleHeatState(ShellController controller) {
     return result;
   }
 
+  final int todayIndex = controller.todayDayIndex;
   final Set<String> recover = <String>{
-    ...partsForDay(kTodayDayIndex - 1),
-    ...partsForDay(kTodayDayIndex),
+    if (todayIndex > 0) ...partsForDay(todayIndex - 1),
+    ...partsForDay(todayIndex),
   };
 
   final Set<String> allWeek = <String>{};
@@ -177,23 +235,35 @@ List<MilestoneBadge> computeMilestoneBadges(ShellController controller) {
 }
 
 WeightTrendSummary computeWeightTrend(List<WeightEntry> entries) {
-  if (entries.isEmpty) {
+  final List<WeightEntry> recent = normalizeWeightEntries(
+    entries,
+    maxDays: kWeightHistoryMaxDays,
+  );
+  if (recent.isEmpty) {
     return const WeightTrendSummary(
       latestWeightKg: 54.0,
       deltaKg: 0,
       label: '近期很平稳',
+      recordDays: 0,
+      windowLabel: '近 2–4 周趋势 · 暂无记录',
     );
   }
-  final List<WeightEntry> recent = entries.length > 8
-      ? entries.sublist(entries.length - 8)
-      : entries;
   final double first = recent.first.weightKg;
   final double last = recent.last.weightKg;
   final double delta = last - first;
   final String label = delta.abs() < 0.5
       ? '近期很平稳'
       : '缓缓${delta < 0 ? '下降' : '上升'} ${delta.abs().toStringAsFixed(1)} kg';
-  return WeightTrendSummary(latestWeightKg: last, deltaKg: delta, label: label);
+  final String span = recent.length == 1
+      ? formatShortMonthDay(recent.first.dateIso)
+      : '${formatShortMonthDay(recent.first.dateIso)}–${formatShortMonthDay(recent.last.dateIso)}';
+  return WeightTrendSummary(
+    latestWeightKg: last,
+    deltaKg: delta,
+    label: label,
+    recordDays: recent.length,
+    windowLabel: '近 2–4 周窗口（最多 28 天）· 已记 ${recent.length} 天 · $span',
+  );
 }
 
 String? feelingBadgeLabel(String? feeling) {

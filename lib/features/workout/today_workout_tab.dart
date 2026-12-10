@@ -33,9 +33,12 @@ class TodayWorkoutTab extends StatelessWidget {
     final WorkoutSessionPlan? selectedSession = schedule.sessionForDay(
       selectedDay,
     );
-    final bool selectedDone = schedule.isDayCompleted(selectedDay);
+    final bool selectedDone =
+        selectedSession != null && schedule.isDayCompleted(selectedDay);
     final bool isReady = controller.isReady;
     final String? feedback = controller.lastScheduleFeedback;
+    final int todayIndex = controller.todayDayIndex;
+    final List<int> weekDayDates = controller.currentWeekDayDates;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
@@ -106,9 +109,15 @@ class TodayWorkoutTab extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      '12 月 9 日 · 周三',
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+                    Semantics(
+                      identifier: 'today-date-heading',
+                      container: true,
+                      child: Text(
+                        controller.todayHeadingLabel,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 13,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -157,7 +166,7 @@ class TodayWorkoutTab extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  '${schedule.weekLabel} · 每周 ${schedule.plannedCount} 练',
+                  '${controller.currentWeekLabel} · 每周 ${schedule.plannedCount} 练',
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -200,16 +209,16 @@ class TodayWorkoutTab extends StatelessWidget {
             child: Row(
               children: List<Widget>.generate(7, (int index) {
                 final bool selected = selectedDay == index;
-                final bool done = schedule.isDayCompleted(index);
                 final WorkoutSessionPlan? daySession = schedule.sessionForDay(
                   index,
                 );
                 final bool planned = daySession != null;
+                final bool done = planned && schedule.isDayCompleted(index);
                 final String statusLabel = done
                     ? '已完成'
                     : !planned
                     ? '休息日'
-                    : index == kTodayDayIndex
+                    : index == todayIndex
                     ? '今天待练'
                     : daySession.title;
                 return Expanded(
@@ -218,7 +227,7 @@ class TodayWorkoutTab extends StatelessWidget {
                     button: true,
                     selected: selected,
                     label:
-                        '周${kWeekDayLabels[index]}，${kWeekDayDates[index]} 日，$statusLabel',
+                        '周${kWeekDayLabels[index]}，${weekDayDates[index]} 日，$statusLabel',
                     container: true,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -240,7 +249,7 @@ class TodayWorkoutTab extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: <Widget>[
                             Text(
-                              index == kTodayDayIndex
+                              index == todayIndex
                                   ? '今天'
                                   : '周${kWeekDayLabels[index]}',
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -251,7 +260,7 @@ class TodayWorkoutTab extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${kWeekDayDates[index]}',
+                              '${weekDayDates[index]}',
                               style: xzTabular(theme.textTheme.titleSmall)
                                   .copyWith(
                                     color: selected
@@ -263,7 +272,7 @@ class TodayWorkoutTab extends StatelessWidget {
                             const SizedBox(height: 3),
                             _WeekDayMark(
                               done: done,
-                              isToday: index == kTodayDayIndex,
+                              isToday: index == todayIndex,
                               planned: planned,
                             ),
                           ],
@@ -379,13 +388,15 @@ class _TodayHeroCard extends StatelessWidget {
     final FitnessShellFixture fixture = controller.fixture;
     final UserProfile profile = controller.profile;
     final bool isDark = theme.brightness == Brightness.dark;
-    final bool isToday = selectedDayIndex == kTodayDayIndex;
-    final bool isMissed = selectedDayIndex < kTodayDayIndex && !isDone;
+    final int todayIndex = controller.todayDayIndex;
+    final List<int> weekDayDates = controller.currentWeekDayDates;
+    final bool isToday = selectedDayIndex == todayIndex;
+    final bool isMissed = selectedDayIndex < todayIndex && !isDone;
     final WorkoutSessionPlan? activeSession = session;
 
     final String dayHeading = isToday
         ? '今日训练${isDone ? ' · 已完成' : ''}'
-        : '周${kWeekDayLabels[selectedDayIndex]} · ${kWeekDayDates[selectedDayIndex]} 日${isDone
+        : '周${kWeekDayLabels[selectedDayIndex]} · ${weekDayDates[selectedDayIndex]} 日${isDone
               ? ' · 已完成'
               : isMissed && activeSession != null
               ? ' · 待补练'
@@ -900,7 +911,7 @@ class _TodayHeroCard extends StatelessWidget {
       );
       if (moved.changed) {
         targetSession =
-            controller.weeklySchedule.sessionForDay(kTodayDayIndex) ??
+            controller.weeklySchedule.sessionForDay(controller.todayDayIndex) ??
             activeSession;
       }
     }

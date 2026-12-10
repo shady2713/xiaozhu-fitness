@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -285,7 +286,12 @@ class _AvatarProfileSheetState extends State<_AvatarProfileSheet> {
     }
   }
 
-  void _handleSave() {
+  bool _saving = false;
+
+  Future<void> _handleSave() async {
+    if (_saving) {
+      return;
+    }
     final String name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() {
@@ -293,10 +299,24 @@ class _AvatarProfileSheetState extends State<_AvatarProfileSheet> {
       });
       return;
     }
-    widget.controller.updateProfileCard(
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    final bool saved = await widget.controller.saveProfileCard(
       nickname: name,
       signature: _signController.text,
     );
+    if (!mounted) {
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        _saving = false;
+        _errorText = widget.controller.lastStorageError ?? '本地保存失败，请检查存储空间后重试';
+      });
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -351,11 +371,15 @@ class _AvatarProfileSheetState extends State<_AvatarProfileSheet> {
               ),
               if (_errorText != null) ...<Widget>[
                 const SizedBox(height: XzSpacing.sp2),
-                Text(
-                  _errorText!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.error,
-                    fontWeight: FontWeight.w600,
+                Semantics(
+                  identifier: 'avatar-profile-error',
+                  container: true,
+                  child: Text(
+                    _errorText!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.error,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -477,8 +501,8 @@ class _AvatarProfileSheetState extends State<_AvatarProfileSheet> {
             button: true,
             container: true,
             child: FilledButton(
-              onPressed: _handleSave,
-              child: const Text('保存名片'),
+              onPressed: _saving ? null : () => unawaited(_handleSave()),
+              child: Text(_saving ? '保存中...' : '保存名片'),
             ),
           ),
         );
@@ -502,6 +526,7 @@ class _BodyMetricsSheetState extends State<_BodyMetricsSheet> {
   late final TextEditingController _weightController;
   late final TextEditingController _ageController;
   String? _errorText;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -530,13 +555,21 @@ class _BodyMetricsSheetState extends State<_BodyMetricsSheet> {
   double get _liveBmi {
     final double? height = double.tryParse(_heightController.text.trim());
     final double? weight = double.tryParse(_weightController.text.trim());
-    if (height == null || weight == null || height <= 0 || weight <= 0) {
+    if (height == null ||
+        weight == null ||
+        !height.isFinite ||
+        !weight.isFinite ||
+        height <= 0 ||
+        weight <= 0) {
       return 0;
     }
     return UserProfile.calculateBmi(heightCm: height, weightKg: weight);
   }
 
-  void _handleSave() {
+  Future<void> _handleSave() async {
+    if (_saving) {
+      return;
+    }
     final double? height = double.tryParse(_heightController.text.trim());
     final double? weight = double.tryParse(_weightController.text.trim());
     final int? age = int.tryParse(_ageController.text.trim());
@@ -549,12 +582,26 @@ class _BodyMetricsSheetState extends State<_BodyMetricsSheet> {
       setState(() => _errorText = error);
       return;
     }
-    widget.controller.updateBodyMetrics(
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    final bool saved = await widget.controller.saveBodyMetrics(
       gender: _gender,
       heightCm: height!,
       weightKg: weight!,
       age: age!,
     );
+    if (!mounted) {
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        _saving = false;
+        _errorText = widget.controller.lastStorageError ?? '本地保存失败，请检查存储空间后重试';
+      });
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -590,24 +637,30 @@ class _BodyMetricsSheetState extends State<_BodyMetricsSheet> {
             children: <Widget>[
               Expanded(
                 child: _SheetNumberInput(
+                  semanticsId: 'body-metrics-height-input',
                   label: '身高 cm',
                   controller: _heightController,
+                  allowDecimal: true,
                   onChanged: (_) => setState(() => _errorText = null),
                 ),
               ),
               const SizedBox(width: XzSpacing.sp2),
               Expanded(
                 child: _SheetNumberInput(
+                  semanticsId: 'body-metrics-weight-input',
                   label: '体重 kg',
                   controller: _weightController,
+                  allowDecimal: true,
                   onChanged: (_) => setState(() => _errorText = null),
                 ),
               ),
               const SizedBox(width: XzSpacing.sp2),
               Expanded(
                 child: _SheetNumberInput(
+                  semanticsId: 'body-metrics-age-input',
                   label: '年龄',
                   controller: _ageController,
+                  allowDecimal: false,
                   onChanged: (_) => setState(() => _errorText = null),
                 ),
               ),
@@ -621,30 +674,46 @@ class _BodyMetricsSheetState extends State<_BodyMetricsSheet> {
           ),
           if (_errorText != null) ...<Widget>[
             const SizedBox(height: XzSpacing.sp2),
-            Text(
-              _errorText!,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.error,
-                fontWeight: FontWeight.w600,
+            Semantics(
+              identifier: 'body-metrics-error',
+              container: true,
+              child: Text(
+                _errorText!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.error,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ],
       ),
-      footer: FilledButton(onPressed: _handleSave, child: const Text('保存并同步')),
+      footer: Semantics(
+        identifier: 'body-metrics-save-button',
+        button: true,
+        container: true,
+        child: FilledButton(
+          onPressed: _saving ? null : () => unawaited(_handleSave()),
+          child: Text(_saving ? '保存中...' : '保存并同步'),
+        ),
+      ),
     );
   }
 }
 
 class _SheetNumberInput extends StatelessWidget {
   const _SheetNumberInput({
+    required this.semanticsId,
     required this.label,
     required this.controller,
+    required this.allowDecimal,
     required this.onChanged,
   });
 
+  final String semanticsId;
   final String label;
   final TextEditingController controller;
+  final bool allowDecimal;
   final ValueChanged<String> onChanged;
 
   @override
@@ -660,12 +729,23 @@ class _SheetNumberInput extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          textAlign: TextAlign.center,
-          style: xzTabular(theme.textTheme.titleMedium),
-          onChanged: onChanged,
+        Semantics(
+          identifier: semanticsId,
+          container: true,
+          child: TextField(
+            controller: controller,
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: allowDecimal,
+            ),
+            inputFormatters: <TextInputFormatter>[
+              allowDecimal
+                  ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))
+                  : FilteringTextInputFormatter.digitsOnly,
+            ],
+            textAlign: TextAlign.center,
+            style: xzTabular(theme.textTheme.titleMedium),
+            onChanged: onChanged,
+          ),
         ),
       ],
     );
