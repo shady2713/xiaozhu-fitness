@@ -237,6 +237,7 @@ jobs:
         with:
           ref: refs/pull/${{ needs.preflight.outputs.pr_number }}/merge
           path: candidate-src
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Record tested merge commit SHAs before executing candidate code
@@ -246,15 +247,21 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+            echo "Checkout outcome is '${CHECKOUT_OUTCOME}'; clearing tested SHA outputs."
             echo "tested_merge_sha=" >> "$GITHUB_OUTPUT"
             echo "tested_head_sha=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           merge_sha=$(git -C candidate-src rev-parse HEAD)
-          read -r _base_parent head_parent _rest < <(git -C candidate-src show -s --format='%P' HEAD)
+          head_parent=$(git -C candidate-src cat-file -p HEAD | awk '!in_body && /^$/ { in_body=1; next } !in_body && /^parent / { parents[++n]=$2 } END { if (n >= 2) print parents[2] }')
+          echo "tested_merge_sha=${merge_sha}"
+          echo "tested_head_sha=${head_parent}"
+          if [[ -z "${merge_sha}" || -z "${head_parent}" ]]; then
+            echo "::warning::Failed to resolve merge commit SHAs (tested_merge_sha='${merge_sha}', tested_head_sha='${head_parent}')."
+          fi
           echo "tested_merge_sha=${merge_sha}" >> "$GITHUB_OUTPUT"
-          echo "tested_head_sha=${head_parent:-}" >> "$GITHUB_OUTPUT"
+          echo "tested_head_sha=${head_parent}" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@v2
         with:
