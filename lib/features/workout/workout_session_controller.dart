@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/shell_controller.dart';
 import '../../fixtures/fitness_fixtures.dart';
@@ -9,6 +10,10 @@ import '../../shared/models/fitness_models.dart';
 import '../coach/coach_plan_engine.dart';
 import '../exercises/exercise_catalog.dart';
 import '../exercises/exercise_models.dart';
+
+typedef RestAlertCallback = Future<void> Function();
+
+enum RestCueStatus { none, alerted, muted }
 
 @immutable
 class WorkoutFeelingOption {
@@ -91,14 +96,17 @@ class WorkoutSessionController extends ChangeNotifier {
     required ShellController shellController,
     required WorkoutSessionPlan session,
     this.autoStartTimers = true,
+    int initialElapsedSeconds = 0,
+    this.onRestAlert,
   }) : _shell = shellController,
        _dayIndex = session.dayIndex,
        _sessionTitle = session.title,
-       _plannedMinutes = session.estimatedMinutes {
+       _plannedMinutes = session.estimatedMinutes,
+       _elapsedSeconds = math.max(0, initialElapsedSeconds) {
     final bool wasTired =
         shellController.weeklySchedule.recentFeeling == 'tired';
     final int initialSets = (session.setsPerExercise - (wasTired ? 1 : 0))
-        .clamp(2, 4);
+        .clamp(1, 6);
     _items = session.exerciseIds
         .where((String id) => ExerciseCatalog.byId(id) != null)
         .map((String id) => _buildItem(id, initialSets))
@@ -121,10 +129,11 @@ class WorkoutSessionController extends ChangeNotifier {
   final String _sessionTitle;
   final int _plannedMinutes;
   final bool autoStartTimers;
+  final RestAlertCallback? onRestAlert;
 
   late List<WorkoutExerciseItem> _items;
   int _currentIndex = 0;
-  int _elapsedSeconds = 0;
+  int _elapsedSeconds;
   bool _isFinished = false;
   bool _streakIncremented = false;
   int _summaryMinutes = 0;
@@ -136,6 +145,8 @@ class WorkoutSessionController extends ChangeNotifier {
 
   int _restRemainingSeconds = 0;
   int _restTotalSeconds = 0;
+  RestCueStatus _lastRestCueStatus = RestCueStatus.none;
+  int _restAlertPlayedCount = 0;
   int? _activeSetTimerIndex;
   int _setTimerRemainingSeconds = 0;
 
@@ -169,6 +180,9 @@ class WorkoutSessionController extends ChangeNotifier {
   double get restProgress => _restTotalSeconds <= 0
       ? 0
       : (_restRemainingSeconds / _restTotalSeconds).clamp(0.0, 1.0);
+  bool get restSoundEnabled => _shell.restSoundEnabled;
+  RestCueStatus get lastRestCueStatus => _lastRestCueStatus;
+  int get restAlertPlayedCount => _restAlertPlayedCount;
 
   int? get activeSetTimerIndex => _activeSetTimerIndex;
   int get setTimerRemainingSeconds => _setTimerRemainingSeconds;
@@ -202,7 +216,7 @@ class WorkoutSessionController extends ChangeNotifier {
     }
     stopSetTimer(notify: false);
     _currentIndex = index;
-    _notice = null;
+    _setNotice(null);
     notifyListeners();
   }
 
@@ -221,23 +235,27 @@ class WorkoutSessionController extends ChangeNotifier {
     if (row.done) {
       _startRest(defaultRestSeconds);
       if (_items.every((WorkoutExerciseItem it) => it.allDone)) {
-        _notice = '全部打勾啦，点右上角「完成」结算';
+        _setNotice('全部打勾啦，点右上角「完成」结算');
       } else {
-        _notice = null;
+        _setNotice(null);
       }
     } else {
       _cancelRest();
-      _notice = null;
+      _setNotice(null);
     }
     notifyListeners();
   }
 
   void updateSetWeight(int setIndex, double weightKg) {
     final WorkoutExerciseItem item = currentItem;
-    if (setIndex < 0 || setIndex >= item.sets.length) {
+    if (setIndex < 0 || setIndex >= item.sets.length || !weightKg.isFinite) {
       return;
     }
-    item.sets[setIndex].weightKg = weightKg.clamp(0, 300);
+    final double clamped = weightKg.clamp(0, 300).toDouble();
+    if (item.sets[setIndex].weightKg == clamped) {
+      return;
+    }
+    item.sets[setIndex].weightKg = clamped;
     notifyListeners();
   }
 
@@ -246,20 +264,24 @@ class WorkoutSessionController extends ChangeNotifier {
     if (setIndex < 0 || setIndex >= item.sets.length) {
       return;
     }
-    item.sets[setIndex].reps = reps.clamp(1, 300);
+    final int clamped = reps.clamp(1, 300);
+    if (item.sets[setIndex].reps == clamped) {
+      return;
+    }
+    item.sets[setIndex].reps = clamped;
     notifyListeners();
   }
 
   void addSet() {
     final WorkoutExerciseItem item = currentItem;
     if (item.sets.length >= 8) {
-      _notice = '这个动作最多记 8 组';
+      _setNotice('这个动作最多记 8 组');
       notifyListeners();
       return;
     }
     final WorkoutSetRow last = item.sets.last;
     item.sets.add(WorkoutSetRow(weightKg: last.weightKg, reps: last.reps));
-    _notice = null;
+    _setNotice(null);
     notifyListeners();
   }
 
@@ -293,7 +315,7 @@ class WorkoutSessionController extends ChangeNotifier {
     _setTimer?.cancel();
     _activeSetTimerIndex = setIndex;
     _setTimerRemainingSeconds = item.sets[setIndex].reps.clamp(5, 300);
-    _notice = null;
+    _setNotice(null);
     if (autoStartTimers) {
       _setTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         tickSetTimer();
@@ -318,7 +340,7 @@ class WorkoutSessionController extends ChangeNotifier {
         activeIdx < item.sets.length &&
         !item.sets[activeIdx].done) {
       toggleSetDone(activeIdx);
-      _notice = '本组计时完成，已自动打勾';
+      _setNotice('本组计时完成，已自动打勾');
       notifyListeners();
     }
   }
@@ -344,7 +366,7 @@ class WorkoutSessionController extends ChangeNotifier {
       profile: _shell.profile,
     );
     if (replacement == null) {
-      _notice = '按当前器材与护关节限制，暂无其他替代动作';
+      _setNotice('按当前器材与护关节限制，暂无其他替代动作');
       notifyListeners();
       return _notice!;
     }
@@ -377,14 +399,14 @@ class WorkoutSessionController extends ChangeNotifier {
       _currentIndex += 1;
     }
 
-    _notice = '「$fromName」已换为「${replacement.name}」';
+    _setNotice('「$fromName」已换为「${replacement.name}」');
     notifyListeners();
     return _notice!;
   }
 
   bool finishWorkout() {
     if (!hasAnyCompletedSet) {
-      _notice = '先打勾完成至少一组，再来结算';
+      _setNotice('先打勾完成至少一组，再来结算');
       notifyListeners();
       return false;
     }
@@ -431,7 +453,7 @@ class WorkoutSessionController extends ChangeNotifier {
     );
 
     final int beforeStreak = _shell.streakDays;
-    _shell.completeWorkout(
+    final WorkoutLog savedLog = _shell.completeWorkout(
       dayIndex: _dayIndex,
       sessionTitle: _sessionTitle,
       durationMinutes: countedMins,
@@ -442,12 +464,12 @@ class WorkoutSessionController extends ChangeNotifier {
     );
 
     _streakIncremented = _shell.streakDays > beforeStreak;
-    _summaryMinutes = countedMins;
+    _summaryMinutes = savedLog.durationMinutes;
     _summaryCompletedSets = completedSets;
     _summaryVolumeKg = volume.round();
     _summaryExerciseIds = List<String>.unmodifiable(litIds);
     _isFinished = true;
-    _notice = null;
+    _setNotice(null);
     notifyListeners();
     return true;
   }
@@ -461,18 +483,34 @@ class WorkoutSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void tickRestTimer() {
+    if (!isResting) {
+      return;
+    }
+    if (_restRemainingSeconds > 1) {
+      _restRemainingSeconds -= 1;
+      notifyListeners();
+    } else {
+      _endRest(byTimer: true);
+    }
+  }
+
+  void _setNotice(
+    String? message, {
+    RestCueStatus cueStatus = RestCueStatus.none,
+  }) {
+    _notice = message;
+    _lastRestCueStatus = cueStatus;
+  }
+
   void _startRest(int seconds) {
     _restTimer?.cancel();
     _restRemainingSeconds = seconds;
     _restTotalSeconds = seconds;
+    _lastRestCueStatus = RestCueStatus.none;
     if (autoStartTimers) {
       _restTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (_restRemainingSeconds > 1) {
-          _restRemainingSeconds -= 1;
-          notifyListeners();
-        } else {
-          _endRest(byTimer: true);
-        }
+        tickRestTimer();
       });
     }
   }
@@ -496,9 +534,37 @@ class WorkoutSessionController extends ChangeNotifier {
       }
     }
     if (byTimer) {
-      _notice = '休息结束，准备下一组';
+      if (_shell.restSoundEnabled) {
+        _restAlertPlayedCount += 1;
+        unawaited(_triggerRestAlert());
+        _setNotice('休息结束，已提示音提醒，准备下一组', cueStatus: RestCueStatus.alerted);
+      } else {
+        _setNotice('休息结束（已静音），准备下一组', cueStatus: RestCueStatus.muted);
+      }
     }
     notifyListeners();
+  }
+
+  Future<void> _triggerRestAlert() async {
+    final RestAlertCallback? custom = onRestAlert;
+    if (custom != null) {
+      try {
+        await custom();
+      } catch (_) {
+        // Guard against callback errors on headless or web platforms.
+      }
+      return;
+    }
+    try {
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {
+      // Web or headless environments may not support SystemSound.
+    }
+    try {
+      await HapticFeedback.mediumImpact();
+    } catch (_) {
+      // Web or headless environments may not support HapticFeedback.
+    }
   }
 
   WorkoutExerciseItem _buildItem(String exerciseId, int setCount) {

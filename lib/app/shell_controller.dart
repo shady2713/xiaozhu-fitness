@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -58,6 +59,7 @@ class _PersistedProgress {
     required this.relaxCount,
     required this.weightLogged,
     required this.logs,
+    required this.nextLogSeq,
     required this.exerciseHistory,
     required this.trainedByDay,
   });
@@ -67,6 +69,7 @@ class _PersistedProgress {
   final int relaxCount;
   final bool weightLogged;
   final List<WorkoutLog> logs;
+  final int nextLogSeq;
   final Map<String, ExerciseLastRecord> exerciseHistory;
   final Map<int, List<String>> trainedByDay;
 }
@@ -119,6 +122,7 @@ class ShellController extends ChangeNotifier {
     _relaxCount = progress.relaxCount;
     _weightLogged = progress.weightLogged;
     _workoutLogs = List<WorkoutLog>.from(progress.logs);
+    _nextWorkoutLogSeq = progress.nextLogSeq;
     _exerciseHistory = Map<String, ExerciseLastRecord>.from(
       progress.exerciseHistory,
     );
@@ -209,6 +213,22 @@ class ShellController extends ChangeNotifier {
         : parsed;
   }
 
+  static int _inferNextLogSeq(List<WorkoutLog> logs, Object? savedSeq) {
+    int maxSeq = logs.length;
+    final RegExp pattern = RegExp(r'^log-\d{4}-\d{2}-\d{2}-(\d+)$');
+    for (final WorkoutLog log in logs) {
+      final RegExpMatch? match = pattern.firstMatch(log.id);
+      if (match != null) {
+        final int? parsed = int.tryParse(match.group(1)!);
+        if (parsed != null && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+    final int persisted = savedSeq is num ? savedSeq.round() : 0;
+    return math.max(persisted, maxSeq + 1);
+  }
+
   static _PersistedProgress _loadProgress({
     required FitnessShellFixture fixture,
     required KeyValueStorage storage,
@@ -224,6 +244,7 @@ class ShellController extends ChangeNotifier {
         relaxCount: 0,
         weightLogged: false,
         logs: defaultLogs,
+        nextLogSeq: _inferNextLogSeq(defaultLogs, null),
         exerciseHistory: const <String, ExerciseLastRecord>{},
         trainedByDay: const <int, List<String>>{},
       );
@@ -238,6 +259,7 @@ class ShellController extends ChangeNotifier {
         relaxCount: 0,
         weightLogged: false,
         logs: defaultLogs,
+        nextLogSeq: _inferNextLogSeq(defaultLogs, null),
         exerciseHistory: const <String, ExerciseLastRecord>{},
         trainedByDay: const <int, List<String>>{},
       );
@@ -307,6 +329,9 @@ class ShellController extends ChangeNotifier {
       });
     }
 
+    final List<WorkoutLog> resolvedLogs = parsedLogs.isEmpty
+        ? defaultLogs
+        : parsedLogs;
     return _PersistedProgress(
       streakDays: saved['streakDays'] is num
           ? (saved['streakDays'] as num).round()
@@ -320,7 +345,8 @@ class ShellController extends ChangeNotifier {
       weightLogged: saved['weightLogged'] is bool
           ? saved['weightLogged'] as bool
           : false,
-      logs: parsedLogs.isEmpty ? defaultLogs : parsedLogs,
+      logs: resolvedLogs,
+      nextLogSeq: _inferNextLogSeq(resolvedLogs, saved['nextLogSeq']),
       exerciseHistory: history,
       trainedByDay: trainedByDay,
     );
@@ -346,6 +372,7 @@ class ShellController extends ChangeNotifier {
   late int _relaxCount;
   late bool _weightLogged;
   late List<WorkoutLog> _workoutLogs;
+  late int _nextWorkoutLogSeq;
   late Map<String, ExerciseLastRecord> _exerciseHistory;
   late Map<int, List<String>> _trainedByDay;
 
@@ -728,6 +755,9 @@ class ShellController extends ChangeNotifier {
     required Map<String, ExerciseLastRecord> records,
     String? feeling,
   }) {
+    final List<String> existingTrainedForDay = trainedExerciseIdsForDay(
+      dayIndex,
+    );
     final bool firstCompletionToday =
         dayIndex == kTodayDayIndex &&
         !_weeklySchedule.isDayCompleted(kTodayDayIndex);
@@ -744,14 +774,28 @@ class ShellController extends ChangeNotifier {
       _streakDays += 1;
     }
 
-    final List<String> uniqueExerciseIds = exerciseIds.toSet().toList(
-      growable: false,
-    );
-    _trainedByDay[dayIndex] = uniqueExerciseIds;
+    final List<String> uniqueExerciseIds = exerciseIds
+        .where((String id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final List<String> mergedDayExerciseIds = <String>{
+      ...existingTrainedForDay,
+      ...uniqueExerciseIds,
+    }.toList(growable: false);
+    _trainedByDay[dayIndex] = mergedDayExerciseIds;
     _exerciseHistory.addAll(records);
 
+    String nextLogId = 'log-2026-12-09-$_nextWorkoutLogSeq';
+    _nextWorkoutLogSeq += 1;
+    while (_workoutLogs.any(
+      (WorkoutLog existing) => existing.id == nextLogId,
+    )) {
+      nextLogId = 'log-2026-12-09-$_nextWorkoutLogSeq';
+      _nextWorkoutLogSeq += 1;
+    }
+
     final WorkoutLog log = WorkoutLog(
-      id: 'log-2026-12-09-${_workoutLogs.length + 1}',
+      id: nextLogId,
       dateIso: '2026-12-09',
       sessionTitle: sessionTitle,
       durationMinutes: clampedMins,
@@ -848,6 +892,7 @@ class ShellController extends ChangeNotifier {
         'monthMinutes': _monthMinutes,
         'relaxCount': _relaxCount,
         'weightLogged': _weightLogged,
+        'nextLogSeq': _nextWorkoutLogSeq,
         'logs': _workoutLogs
             .map(
               (WorkoutLog log) => <String, dynamic>{
