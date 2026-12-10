@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_theme.dart';
@@ -66,14 +67,27 @@ class _OnboardingPageState extends State<OnboardingPage> {
         : value.toStringAsFixed(1);
   }
 
-  double? get _parsedHeight => double.tryParse(_heightController.text.trim());
-  double? get _parsedWeight => double.tryParse(_weightController.text.trim());
+  double? get _parsedHeight {
+    final double? parsed = double.tryParse(_heightController.text.trim());
+    return parsed != null && parsed.isFinite ? parsed : null;
+  }
+
+  double? get _parsedWeight {
+    final double? parsed = double.tryParse(_weightController.text.trim());
+    return parsed != null && parsed.isFinite ? parsed : null;
+  }
+
   int? get _parsedAge => int.tryParse(_ageController.text.trim());
 
   double get _liveBmi {
     final double? height = _parsedHeight;
     final double? weight = _parsedWeight;
-    if (height == null || weight == null || height <= 0 || weight <= 0) {
+    if (height == null ||
+        weight == null ||
+        !height.isFinite ||
+        !weight.isFinite ||
+        height <= 0 ||
+        weight <= 0) {
       return 0;
     }
     return UserProfile.calculateBmi(heightCm: height, weightKg: weight);
@@ -107,11 +121,24 @@ class _OnboardingPageState extends State<OnboardingPage> {
       return;
     }
 
+    final String? validationError = UserProfile.validateBodyMetrics(
+      heightCm: _parsedHeight,
+      weightKg: _parsedWeight,
+      age: _parsedAge,
+    );
+    if (validationError != null) {
+      setState(() {
+        _step = 1;
+        _errorText = validationError;
+      });
+      return;
+    }
+
     final UserProfile completed = widget.controller.profile.copyWith(
       gender: _gender,
-      heightCm: _parsedHeight ?? widget.controller.profile.heightCm,
-      weightKg: _parsedWeight ?? widget.controller.profile.weightKg,
-      age: _parsedAge ?? widget.controller.profile.age,
+      heightCm: _parsedHeight!,
+      weightKg: _parsedWeight!,
+      age: _parsedAge!,
       goal: _goal,
       intensity: _intensity,
       limitations: _limitations,
@@ -361,6 +388,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 semanticsId: 'onboarding-height-input',
                 label: '身高 cm',
                 controller: _heightController,
+                allowDecimal: true,
                 onChanged: (_) => setState(() => _errorText = null),
               ),
             ),
@@ -370,6 +398,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 semanticsId: 'onboarding-weight-input',
                 label: '体重 kg',
                 controller: _weightController,
+                allowDecimal: true,
                 onChanged: (_) => setState(() => _errorText = null),
               ),
             ),
@@ -379,6 +408,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 semanticsId: 'onboarding-age-input',
                 label: '年龄',
                 controller: _ageController,
+                allowDecimal: false,
                 onChanged: (_) => setState(() => _errorText = null),
               ),
             ),
@@ -386,11 +416,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
         if (_errorText != null) ...<Widget>[
           const SizedBox(height: XzSpacing.sp2),
-          Text(
-            _errorText!,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.error,
-              fontWeight: FontWeight.w600,
+          Semantics(
+            identifier: 'onboarding-error',
+            container: true,
+            child: Text(
+              _errorText!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.error,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -584,12 +618,14 @@ class _MetricNumberField extends StatelessWidget {
     required this.semanticsId,
     required this.label,
     required this.controller,
+    required this.allowDecimal,
     required this.onChanged,
   });
 
   final String semanticsId;
   final String label;
   final TextEditingController controller;
+  final bool allowDecimal;
   final ValueChanged<String> onChanged;
 
   @override
@@ -610,7 +646,14 @@ class _MetricNumberField extends StatelessWidget {
           container: true,
           child: TextField(
             controller: controller,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: allowDecimal,
+            ),
+            inputFormatters: <TextInputFormatter>[
+              allowDecimal
+                  ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))
+                  : FilteringTextInputFormatter.digitsOnly,
+            ],
             textAlign: TextAlign.center,
             style: xzTabular(theme.textTheme.titleLarge)
                 .copyWith(fontWeight: FontWeight.w700),

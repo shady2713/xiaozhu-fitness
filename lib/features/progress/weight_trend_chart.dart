@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_theme.dart';
 import '../../app/shell_controller.dart';
 import '../../shared/models/fitness_models.dart';
+import 'progress_models.dart';
 
 class WeightTrendChart extends StatelessWidget {
   const WeightTrendChart({super.key, required this.entries});
@@ -16,33 +18,59 @@ class WeightTrendChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final List<WeightEntry> visible = entries.length > 8
-        ? entries.sublist(entries.length - 8)
-        : entries;
+    final List<WeightEntry> visible = normalizeWeightEntries(
+      entries,
+      maxDays: kWeightHistoryMaxDays,
+    );
+    final WeightTrendSummary summary = computeWeightTrend(visible);
     final List<double> values = visible.isEmpty
         ? const <double>[54.0]
         : visible.map((WeightEntry e) => e.weightKg).toList(growable: false);
+    final String startDateLabel = visible.isEmpty
+        ? '较早'
+        : formatShortMonthDay(visible.first.dateIso);
+    final String endDateLabel = visible.isEmpty
+        ? '最近'
+        : formatShortMonthDay(visible.last.dateIso);
 
-    return Semantics(
-      identifier: 'progress-weight-chart',
-      image: true,
-      label:
-          '近 ${values.length} 次体重记录，从 ${values.first.toStringAsFixed(1)} 到 ${values.last.toStringAsFixed(1)} 千克',
-      container: true,
-      child: SizedBox(
-        height: 140,
-        width: double.infinity,
-        child: CustomPaint(
-          painter: _WeightTrendPainter(
-            values: values,
-            lineColor: colors.primaryContainer,
-            dotStrokeColor: colors.primary,
-            dotFillColor: colors.surface,
-            labelColor: colors.onSurface,
-            mutedColor: colors.onSurfaceVariant,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Semantics(
+          identifier: 'progress-weight-chart',
+          image: true,
+          label:
+              '近 ${visible.length} 天体重趋势（2–4 周窗口），从 ${values.first.toStringAsFixed(1)} 到 ${values.last.toStringAsFixed(1)} 千克',
+          container: true,
+          child: SizedBox(
+            height: 140,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _WeightTrendPainter(
+                values: values,
+                startLabel: startDateLabel,
+                endLabel: endDateLabel,
+                lineColor: colors.primaryContainer,
+                dotStrokeColor: colors.primary,
+                dotFillColor: colors.surface,
+                labelColor: colors.onSurface,
+                mutedColor: colors.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
-      ),
+        const SizedBox(height: 4),
+        Semantics(
+          identifier: 'progress-weight-window-caption',
+          container: true,
+          child: Text(
+            summary.windowLabel,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -50,6 +78,8 @@ class WeightTrendChart extends StatelessWidget {
 class _WeightTrendPainter extends CustomPainter {
   const _WeightTrendPainter({
     required this.values,
+    required this.startLabel,
+    required this.endLabel,
     required this.lineColor,
     required this.dotStrokeColor,
     required this.dotFillColor,
@@ -58,6 +88,8 @@ class _WeightTrendPainter extends CustomPainter {
   });
 
   final List<double> values;
+  final String startLabel;
+  final String endLabel;
   final Color lineColor;
   final Color dotStrokeColor;
   final Color dotFillColor;
@@ -154,7 +186,7 @@ class _WeightTrendPainter extends CustomPainter {
     );
     _drawText(
       canvas,
-      text: '较早',
+      text: startLabel,
       offset: Offset(leftPad, size.height - 16),
       color: mutedColor,
       fontSize: 11,
@@ -162,7 +194,7 @@ class _WeightTrendPainter extends CustomPainter {
     );
     _drawText(
       canvas,
-      text: '最近',
+      text: endLabel,
       offset: Offset(last.dx, size.height - 16),
       color: mutedColor,
       fontSize: 11,
@@ -200,6 +232,8 @@ class _WeightTrendPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _WeightTrendPainter oldDelegate) {
     if (oldDelegate.values.length != values.length ||
+        oldDelegate.startLabel != startLabel ||
+        oldDelegate.endLabel != endLabel ||
         oldDelegate.lineColor != lineColor ||
         oldDelegate.dotStrokeColor != dotStrokeColor ||
         oldDelegate.labelColor != labelColor) {
@@ -240,6 +274,7 @@ class _WeightLogSheetBody extends StatefulWidget {
 class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
   late final TextEditingController _inputController;
   String? _errorText;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -255,15 +290,32 @@ class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) {
+      return;
+    }
     final double? parsed = double.tryParse(_inputController.text.trim());
-    if (parsed == null || parsed < 30 || parsed > 250) {
+    if (parsed == null || !parsed.isFinite || parsed < 30 || parsed > 250) {
       setState(() {
         _errorText = '体重请填 30–250 kg';
       });
       return;
     }
-    widget.controller.addWeightEntry(parsed);
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    final bool saved = await widget.controller.saveWeightEntry(parsed);
+    if (!mounted) {
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        _saving = false;
+        _errorText = widget.controller.lastStorageError ?? '本地保存失败，请检查存储空间后重试';
+      });
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -290,7 +342,10 @@ class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
           children: <Widget>[
             Text('记录体重', style: theme.textTheme.titleLarge),
             const SizedBox(height: 6),
-            Text('每天早起空腹记录最稳，看两到四周的趋势更安心。', style: theme.textTheme.bodySmall),
+            Text(
+              '每天早起空腹记录最稳，同日重复记录会自动更新当天数值，展示近 2–4 周（最多 28 天）趋势。',
+              style: theme.textTheme.bodySmall,
+            ),
             const SizedBox(height: XzSpacing.sp4),
             Semantics(
               identifier: 'weight-log-input',
@@ -307,19 +362,39 @@ class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
                 ],
                 style: xzTabular(theme.textTheme.headlineSmall),
                 decoration: InputDecoration(
-                  labelText: '今天的体重 (kg)',
+                  labelText: '今天的体重 (${widget.controller.todayDateIso})',
                   suffixText: 'kg',
-                  errorText: _errorText,
                 ),
-                onSubmitted: (_) => _save(),
+                onChanged: (_) {
+                  if (_errorText != null) {
+                    setState(() => _errorText = null);
+                  }
+                },
+                onSubmitted: (_) => unawaited(_save()),
               ),
             ),
+            if (_errorText != null) ...<Widget>[
+              const SizedBox(height: XzSpacing.sp2),
+              Semantics(
+                identifier: 'weight-log-error',
+                container: true,
+                child: Text(
+                  _errorText!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: XzSpacing.sp4),
             Row(
               children: <Widget>[
                 Expanded(
                   child: FilledButton.tonal(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.of(context).pop(),
                     child: const Text('取消'),
                   ),
                 ),
@@ -331,12 +406,12 @@ class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
                     button: true,
                     container: true,
                     child: FilledButton(
-                      onPressed: _save,
+                      onPressed: _saving ? null : () => unawaited(_save()),
                       style: FilledButton.styleFrom(
                         backgroundColor: colors.primaryContainer,
                         foregroundColor: colors.onPrimaryContainer,
                       ),
-                      child: const Text('保存记录'),
+                      child: Text(_saving ? '保存中...' : '保存记录'),
                     ),
                   ),
                 ),

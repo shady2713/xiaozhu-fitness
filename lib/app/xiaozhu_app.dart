@@ -4,6 +4,7 @@ import '../features/coach/byok_client.dart';
 import '../features/coach/coach_controller.dart';
 import '../features/coach/coach_page.dart';
 import '../features/exercises/exercises_page.dart';
+import '../features/plan/weekly_plan_state.dart';
 import '../features/profile/onboarding_page.dart';
 import '../features/profile/profile_page.dart';
 import '../features/profile/profile_sheets.dart';
@@ -23,6 +24,7 @@ class XiaozhuFitnessApp extends StatefulWidget {
     this.usePersistedState = true,
     this.pickAvatarBytes,
     this.byokClient,
+    this.nowProvider,
   });
 
   final KeyValueStorage storage;
@@ -30,6 +32,7 @@ class XiaozhuFitnessApp extends StatefulWidget {
   final bool usePersistedState;
   final AvatarImageBytesPicker? pickAvatarBytes;
   final ByokLlmClient? byokClient;
+  final DateTime Function()? nowProvider;
 
   @override
   State<XiaozhuFitnessApp> createState() => _XiaozhuFitnessAppState();
@@ -42,10 +45,16 @@ class _XiaozhuFitnessAppState extends State<XiaozhuFitnessApp> {
   @override
   void initState() {
     super.initState();
+    final bool hasExplicitFixture =
+        widget.fixtureId != null && widget.fixtureId!.trim().isNotEmpty;
+    final DateTime Function() effectiveNowProvider =
+        widget.nowProvider ??
+        (hasExplicitFixture ? defaultFixtureNow : DateTime.now);
     _controller = ShellController(
       fixture: resolveFitnessFixture(widget.fixtureId),
       storage: widget.storage,
       usePersistedState: widget.usePersistedState,
+      nowProvider: effectiveNowProvider,
     );
     _coachController = CoachController(
       shellController: _controller,

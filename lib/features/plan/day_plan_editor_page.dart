@@ -10,16 +10,20 @@ import '../exercises/exercise_models.dart';
 import 'exercise_picker_sheet.dart';
 import 'weekly_plan_state.dart';
 
+enum PlanEditorMode { create, edit }
+
 Future<bool?> openDayPlanEditor(
   BuildContext context, {
   required ShellController controller,
   required int initialDayIndex,
+  PlanEditorMode? mode,
 }) {
   return Navigator.of(context).push<bool>(
     MaterialPageRoute<bool>(
       builder: (BuildContext routeContext) => DayPlanEditorPage(
         controller: controller,
         initialDayIndex: initialDayIndex,
+        mode: mode,
       ),
     ),
   );
@@ -30,10 +34,12 @@ class DayPlanEditorPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.initialDayIndex,
+    this.mode,
   });
 
   final ShellController controller;
   final int initialDayIndex;
+  final PlanEditorMode? mode;
 
   @override
   State<DayPlanEditorPage> createState() => _DayPlanEditorPageState();
@@ -44,14 +50,19 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
   late final Set<int> _selectedDays;
   late final List<String> _exerciseIds;
   late int _setsPerExercise;
+  late final bool _isCreateMode;
   String? _validationError;
 
   @override
   void initState() {
     super.initState();
     final int day = widget.initialDayIndex.clamp(0, 6);
-    final WorkoutSessionPlan? existing = widget.controller.weeklySchedule
+    final WorkoutSessionPlan? existingForDay = widget.controller.weeklySchedule
         .sessionForDay(day);
+    _isCreateMode = widget.mode != null
+        ? widget.mode == PlanEditorMode.create
+        : existingForDay == null;
+    final WorkoutSessionPlan? existing = _isCreateMode ? null : existingForDay;
     _selectedDays = <int>{day};
     _titleController = TextEditingController(text: existing?.title ?? '');
     _exerciseIds = existing != null
@@ -132,7 +143,9 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
           title: _titleController.text,
           exerciseIds: _exerciseIds,
           setsPerExercise: _setsPerExercise,
-          primaryDayIndex: widget.initialDayIndex,
+          primaryDayIndex: _selectedDays.contains(widget.initialDayIndex)
+              ? widget.initialDayIndex
+              : null,
         );
     if (!result.changed) {
       setState(() {
@@ -148,6 +161,17 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
     Navigator.of(context).pop(true);
   }
 
+  String _defaultTitlePreview() {
+    final List<int> sortedDays = _selectedDays.toList()..sort();
+    if (sortedDays.length <= 1) {
+      final int day = sortedDays.isEmpty
+          ? widget.initialDayIndex.clamp(0, 6)
+          : sortedDays.first;
+      return '默认：周${kWeekDayLabels[day]}自定义训练';
+    }
+    return '默认：${sortedDays.map((int d) => '周${kWeekDayLabels[d]}自定义训练').join(' / ')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -156,8 +180,14 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
     final XzShadows xzShadows = context.xzShadows;
     final UserProfile profile = widget.controller.profile;
     final WeeklyScheduleState schedule = widget.controller.weeklySchedule;
+    final int safeInitialDay = widget.initialDayIndex.clamp(0, 6);
     final bool hasExistingSession =
-        schedule.sessionForDay(widget.initialDayIndex) != null;
+        !_isCreateMode && schedule.sessionForDay(safeInitialDay) != null;
+    final String appBarTitle = widget.mode == PlanEditorMode.create
+        ? '新建计划'
+        : _isCreateMode
+        ? '新建周${kWeekDayLabels[safeInitialDay]}训练'
+        : '编辑周${kWeekDayLabels[safeInitialDay]}课表';
 
     final int estimatedMins = _exerciseIds.isEmpty
         ? 0
@@ -180,10 +210,11 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
             icon: const Icon(Icons.arrow_back_rounded),
           ),
         ),
-        title: Text(
-          hasExistingSession
-              ? '编辑周${kWeekDayLabels[widget.initialDayIndex]}课表'
-              : '新建周${kWeekDayLabels[widget.initialDayIndex]}训练',
+        title: Semantics(
+          identifier: 'plan-editor-heading',
+          header: true,
+          container: true,
+          child: Text(appBarTitle),
         ),
         actions: <Widget>[
           if (hasExistingSession)
@@ -291,7 +322,7 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
                                   container: true,
                                   child: Text(
                                     _titleController.text.trim().isEmpty
-                                        ? '默认：周${kWeekDayLabels[widget.initialDayIndex]}自定义训练'
+                                        ? _defaultTitlePreview()
                                         : _titleController.text.trim(),
                                     style: theme.textTheme.bodySmall,
                                     maxLines: 1,
@@ -312,7 +343,7 @@ class _DayPlanEditorPageState extends State<DayPlanEditorPage> {
                               onChanged: (_) => setState(() {}),
                               decoration: InputDecoration(
                                 hintText:
-                                    '如：周${kWeekDayLabels[widget.initialDayIndex]}核心塑形',
+                                    '留空将按星期自动命名，如周${kWeekDayLabels[safeInitialDay]}自定义训练',
                                 counterText: '',
                                 filled: true,
                                 fillColor: xzColors.card,

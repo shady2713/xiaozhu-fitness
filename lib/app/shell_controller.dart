@@ -7,6 +7,7 @@ import '../features/coach/byok_client.dart';
 import '../features/coach/coach_plan_engine.dart';
 import '../features/plan/plan_templates.dart';
 import '../features/plan/weekly_plan_state.dart';
+import '../features/progress/progress_models.dart';
 import '../fixtures/fitness_fixtures.dart';
 import '../shared/models/fitness_models.dart';
 import '../shared/storage/local_storage.dart';
@@ -79,8 +80,10 @@ class ShellController extends ChangeNotifier {
     required FitnessShellFixture fixture,
     required KeyValueStorage storage,
     required bool usePersistedState,
+    DateTime Function()? nowProvider,
   }) : _fixture = fixture,
        _storage = storage,
+       _nowProvider = nowProvider ?? defaultFixtureNow,
        _isReady = usePersistedState
            ? (storage.getBool(_readyKey(fixture.id)) ?? fixture.initialReady)
            : fixture.initialReady,
@@ -101,6 +104,7 @@ class ShellController extends ChangeNotifier {
          fixture: fixture,
          storage: storage,
          usePersistedState: usePersistedState,
+         referenceDate: (nowProvider ?? defaultFixtureNow)(),
        ),
        _byokConfig = _loadByokConfig(
          fixture: fixture,
@@ -112,10 +116,14 @@ class ShellController extends ChangeNotifier {
          storage: storage,
          usePersistedState: usePersistedState,
        ) {
+    final DateTime initialNow = _nowProvider();
+    _selectedDayIndex = dayIndexFromDate(initialNow);
+
     final _PersistedProgress progress = _loadProgress(
       fixture: fixture,
       storage: storage,
       usePersistedState: usePersistedState,
+      fallbackDateIso: formatDateIso(initialNow),
     );
     _streakDays = progress.streakDays;
     _monthMinutes = progress.monthMinutes;
@@ -127,10 +135,19 @@ class ShellController extends ChangeNotifier {
       progress.exerciseHistory,
     );
     _trainedByDay = Map<int, List<String>>.from(progress.trainedByDay);
+    if (usePersistedState) {
+      _reconcilePersistedState(
+        fixture: fixture,
+        storage: storage,
+        fallbackDateIso: formatDateIso(initialNow),
+      );
+    }
     _showOnboarding = usePersistedState
         ? (!_profile.onboardingCompleted)
         : fixture.initialShowOnboarding;
   }
+
+  static const String _storageFailureMessage = '本地保存失败，请检查存储空间后重试';
 
   static String _readyKey(String fixtureId) => 'shell.ready.$fixtureId';
   static String _darkModeKey(String fixtureId) => 'app.darkMode.$fixtureId';
@@ -140,6 +157,13 @@ class ShellController extends ChangeNotifier {
   static String _byokKey(String fixtureId) => 'byok.v1.$fixtureId';
   static String _weightHistoryKey(String fixtureId) => 'weights.v1.$fixtureId';
   static String _progressKey(String fixtureId) => 'progress.v1.$fixtureId';
+  static String _coupledSnapshotKey(String fixtureId) =>
+      'coupled.v1.$fixtureId';
+
+  static int _readRev(Map<String, dynamic>? json) {
+    final Object? raw = json?['_rev'];
+    return raw is num && raw.isFinite ? raw.round() : 0;
+  }
 
   static UserProfile _loadProfile({
     required FitnessShellFixture fixture,
@@ -162,9 +186,11 @@ class ShellController extends ChangeNotifier {
     required FitnessShellFixture fixture,
     required KeyValueStorage storage,
     required bool usePersistedState,
+    required DateTime referenceDate,
   }) {
     final WeeklyScheduleState fallback = WeeklyScheduleState.fromFixture(
       fixture,
+      referenceDate: referenceDate,
     );
     if (!usePersistedState) {
       return fallback;
@@ -189,28 +215,48 @@ class ShellController extends ChangeNotifier {
     return ByokConfig.fromJson(storage.getJson(_byokKey(fixture.id)));
   }
 
+  static List<WeightEntry> _parseWeightEntries(
+    Map<String, dynamic>? saved, {
+    required List<WeightEntry> fallback,
+  }) {
+    final Object? rawItems = saved?['entries'];
+    if (rawItems is! List<dynamic> || rawItems.isEmpty) {
+      return List<WeightEntry>.from(
+        normalizeWeightEntries(fallback, maxDays: kWeightHistoryMaxDays),
+      );
+    }
+    final List<WeightEntry> parsed = rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(WeightEntry.fromJson)
+        .toList();
+    final List<WeightEntry> normalized = normalizeWeightEntries(
+      parsed,
+      maxDays: kWeightHistoryMaxDays,
+    );
+    return normalized.isEmpty
+        ? List<WeightEntry>.from(
+            normalizeWeightEntries(fallback, maxDays: kWeightHistoryMaxDays),
+          )
+        : List<WeightEntry>.from(normalized);
+  }
+
   static List<WeightEntry> _loadWeightHistory({
     required FitnessShellFixture fixture,
     required KeyValueStorage storage,
     required bool usePersistedState,
   }) {
     if (!usePersistedState) {
-      return List<WeightEntry>.from(fixture.sampleWeights);
+      return List<WeightEntry>.from(
+        normalizeWeightEntries(
+          fixture.sampleWeights,
+          maxDays: kWeightHistoryMaxDays,
+        ),
+      );
     }
-    final Map<String, dynamic>? saved = storage.getJson(
-      _weightHistoryKey(fixture.id),
+    return _parseWeightEntries(
+      storage.getJson(_weightHistoryKey(fixture.id)),
+      fallback: fixture.sampleWeights,
     );
-    final Object? rawItems = saved?['entries'];
-    if (rawItems is! List<dynamic> || rawItems.isEmpty) {
-      return List<WeightEntry>.from(fixture.sampleWeights);
-    }
-    final List<WeightEntry> parsed = rawItems
-        .whereType<Map<String, dynamic>>()
-        .map(WeightEntry.fromJson)
-        .toList();
-    return parsed.isEmpty
-        ? List<WeightEntry>.from(fixture.sampleWeights)
-        : parsed;
   }
 
   static int _inferNextLogSeq(List<WorkoutLog> logs, Object? savedSeq) {
@@ -229,28 +275,13 @@ class ShellController extends ChangeNotifier {
     return math.max(persisted, maxSeq + 1);
   }
 
-  static _PersistedProgress _loadProgress({
+  static _PersistedProgress _parseProgressJson({
+    required Map<String, dynamic>? saved,
     required FitnessShellFixture fixture,
-    required KeyValueStorage storage,
-    required bool usePersistedState,
+    required String fallbackDateIso,
   }) {
     final List<WorkoutLog> defaultLogs = List<WorkoutLog>.from(
       fixture.sampleLogs.reversed,
-    );
-    if (!usePersistedState) {
-      return _PersistedProgress(
-        streakDays: fixture.streakDays,
-        monthMinutes: fixture.monthMinutes,
-        relaxCount: 0,
-        weightLogged: false,
-        logs: defaultLogs,
-        nextLogSeq: _inferNextLogSeq(defaultLogs, null),
-        exerciseHistory: const <String, ExerciseLastRecord>{},
-        trainedByDay: const <int, List<String>>{},
-      );
-    }
-    final Map<String, dynamic>? saved = storage.getJson(
-      _progressKey(fixture.id),
     );
     if (saved == null) {
       return _PersistedProgress(
@@ -280,7 +311,7 @@ class ShellController extends ChangeNotifier {
               id: item['id'] is String ? item['id'] as String : 'log',
               dateIso: item['dateIso'] is String
                   ? item['dateIso'] as String
-                  : '2026-12-09',
+                  : fallbackDateIso,
               sessionTitle: item['sessionTitle'] is String
                   ? item['sessionTitle'] as String
                   : '轻盈训练',
@@ -352,20 +383,146 @@ class ShellController extends ChangeNotifier {
     );
   }
 
+  static _PersistedProgress _loadProgress({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required bool usePersistedState,
+    required String fallbackDateIso,
+  }) {
+    if (!usePersistedState) {
+      return _parseProgressJson(
+        saved: null,
+        fixture: fixture,
+        fallbackDateIso: fallbackDateIso,
+      );
+    }
+    return _parseProgressJson(
+      saved: storage.getJson(_progressKey(fixture.id)),
+      fixture: fixture,
+      fallbackDateIso: fallbackDateIso,
+    );
+  }
+
+  void _reconcilePersistedState({
+    required FitnessShellFixture fixture,
+    required KeyValueStorage storage,
+    required String fallbackDateIso,
+  }) {
+    final Map<String, dynamic>? profileJson = storage.getJson(
+      _profileKey(fixture.id),
+    );
+    final Map<String, dynamic>? planJson = storage.getJson(
+      _weeklyScheduleKey(fixture.id),
+    );
+    final Map<String, dynamic>? weightsJson = storage.getJson(
+      _weightHistoryKey(fixture.id),
+    );
+    final Map<String, dynamic>? progressJson = storage.getJson(
+      _progressKey(fixture.id),
+    );
+    final Map<String, dynamic>? coupledJson = storage.getJson(
+      _coupledSnapshotKey(fixture.id),
+    );
+
+    final int profileRev = _readRev(profileJson);
+    final int planRev = _readRev(planJson);
+    final int weightsRev = _readRev(weightsJson);
+    final int progressRev = _readRev(progressJson);
+    int maxRev = math.max(
+      math.max(profileRev, planRev),
+      math.max(weightsRev, progressRev),
+    );
+
+    if (coupledJson != null) {
+      final Object? rawWorkout = coupledJson['workoutBundle'];
+      if (rawWorkout is Map<String, dynamic>) {
+        final int workoutRev = _readRev(rawWorkout);
+        maxRev = math.max(maxRev, workoutRev);
+        if (workoutRev > 0) {
+          if (planRev < workoutRev) {
+            final Object? snapPlan = rawWorkout['plan'];
+            if (snapPlan is Map<String, dynamic>) {
+              _weeklySchedule = WeeklyScheduleState.fromJson(
+                snapPlan,
+                fallback: _weeklySchedule,
+              );
+            }
+          }
+          if (progressRev < workoutRev) {
+            final Object? snapProgress = rawWorkout['progress'];
+            if (snapProgress is Map<String, dynamic>) {
+              final _PersistedProgress restored = _parseProgressJson(
+                saved: snapProgress,
+                fixture: fixture,
+                fallbackDateIso: fallbackDateIso,
+              );
+              _streakDays = restored.streakDays;
+              _monthMinutes = restored.monthMinutes;
+              _relaxCount = restored.relaxCount;
+              _weightLogged = restored.weightLogged;
+              _workoutLogs = List<WorkoutLog>.from(restored.logs);
+              _nextWorkoutLogSeq = restored.nextLogSeq;
+              _exerciseHistory = Map<String, ExerciseLastRecord>.from(
+                restored.exerciseHistory,
+              );
+              _trainedByDay = Map<int, List<String>>.from(
+                restored.trainedByDay,
+              );
+            }
+          }
+        }
+      }
+
+      final Object? rawWeight = coupledJson['weightBundle'];
+      if (rawWeight is Map<String, dynamic>) {
+        final int weightRev = _readRev(rawWeight);
+        maxRev = math.max(maxRev, weightRev);
+        if (weightRev > 0) {
+          if (profileRev < weightRev) {
+            final Object? snapProfile = rawWeight['profile'];
+            if (snapProfile is Map<String, dynamic>) {
+              _profile = UserProfile.fromJson(snapProfile, fallback: _profile);
+            }
+          }
+          if (weightsRev < weightRev) {
+            final Object? snapWeights = rawWeight['weights'];
+            if (snapWeights is Map<String, dynamic>) {
+              final List<WeightEntry> restoredWeights = _parseWeightEntries(
+                snapWeights,
+                fallback: fixture.sampleWeights,
+              );
+              _weightHistory
+                ..clear()
+                ..addAll(restoredWeights);
+            }
+          }
+          if (progressRev < weightRev && rawWeight['weightLogged'] is bool) {
+            _weightLogged = rawWeight['weightLogged'] as bool;
+          }
+        }
+      }
+    }
+
+    _storageRevision = maxRev;
+  }
+
   final KeyValueStorage _storage;
   final FitnessShellFixture _fixture;
+  final DateTime Function() _nowProvider;
+  int _storageRevision = 0;
   bool _isReady;
   bool _isDarkMode;
   bool _restSoundEnabled;
   bool _showOnboarding = false;
   AppTab _activeTab = AppTab.today;
-  int _selectedDayIndex = kTodayDayIndex;
+  late int _selectedDayIndex;
   UserProfile _profile;
   WeeklyScheduleState _weeklySchedule;
   ByokConfig _byokConfig;
   CoachExerciseContext? _coachExerciseContext;
   String? _pendingCoachPrompt;
   String? _lastScheduleFeedback;
+  String? _lastStorageError;
   final List<WeightEntry> _weightHistory;
   late int _streakDays;
   late int _monthMinutes;
@@ -377,6 +534,12 @@ class ShellController extends ChangeNotifier {
   late Map<int, List<String>> _trainedByDay;
 
   FitnessShellFixture get fixture => _fixture;
+  DateTime get currentDate => _nowProvider();
+  int get todayDayIndex => dayIndexFromDate(currentDate);
+  String get todayDateIso => formatDateIso(currentDate);
+  String get todayHeadingLabel => formatTodayHeading(currentDate);
+  List<int> get currentWeekDayDates => weekDayNumbersFor(currentDate);
+  String get currentWeekLabel => formatWeekLabel(currentDate);
   bool get isReady => _isReady;
   bool get isDarkMode => _isDarkMode;
   bool get restSoundEnabled => _restSoundEnabled;
@@ -388,6 +551,7 @@ class ShellController extends ChangeNotifier {
   ByokConfig get byokConfig => _byokConfig;
   CoachExerciseContext? get coachExerciseContext => _coachExerciseContext;
   String? get lastScheduleFeedback => _lastScheduleFeedback;
+  String? get lastStorageError => _lastStorageError;
   List<WeightEntry> get weightHistory =>
       List<WeightEntry>.unmodifiable(_weightHistory);
   int get streakDays => _streakDays;
@@ -397,16 +561,24 @@ class ShellController extends ChangeNotifier {
   List<WorkoutLog> get workoutLogs =>
       List<WorkoutLog>.unmodifiable(_workoutLogs);
 
+  void clearStorageError() {
+    if (_lastStorageError == null) {
+      return;
+    }
+    _lastStorageError = null;
+    notifyListeners();
+  }
+
   ExerciseLastRecord? lastRecordForExercise(String exerciseId) =>
       _exerciseHistory[exerciseId];
 
   List<String> trainedExerciseIdsForDay(int dayIndex) {
-    if (!_weeklySchedule.isDayCompleted(dayIndex)) {
-      return const <String>[];
-    }
     final List<String>? trained = _trainedByDay[dayIndex];
     if (trained != null && trained.isNotEmpty) {
       return trained;
+    }
+    if (!_weeklySchedule.isDayCompleted(dayIndex)) {
+      return const <String>[];
     }
     return _weeklySchedule.sessionForDay(dayIndex)?.exerciseIds ??
         const <String>[];
@@ -422,7 +594,7 @@ class ShellController extends ChangeNotifier {
   void toggleReadiness() {
     _isReady = !_isReady;
     notifyListeners();
-    unawaited(_storage.setBool(_readyKey(_fixture.id), _isReady));
+    _trackBackgroundWrite(_storage.setBool(_readyKey(_fixture.id), _isReady));
   }
 
   void selectTab(AppTab tab) {
@@ -473,11 +645,17 @@ class ShellController extends ChangeNotifier {
     notifyListeners();
   }
 
-  WeeklyScheduleActionResult postponeTodaySession() =>
-      _commitScheduleAction(_weeklySchedule.postponeToday());
+  WeeklyScheduleActionResult postponeTodaySession() => _commitScheduleAction(
+    _weeklySchedule.postponeToday(todayDayIndex: todayDayIndex),
+  );
 
   WeeklyScheduleActionResult moveDayToToday(int sourceDayIndex) =>
-      _commitScheduleAction(_weeklySchedule.moveDayToToday(sourceDayIndex));
+      _commitScheduleAction(
+        _weeklySchedule.moveDayToToday(
+          sourceDayIndex,
+          todayDayIndex: todayDayIndex,
+        ),
+      );
 
   WeeklyScheduleActionResult saveManualDayPlan({
     required Set<int> dayIndices,
@@ -486,7 +664,8 @@ class ShellController extends ChangeNotifier {
     required int setsPerExercise,
     int? primaryDayIndex,
   }) {
-    return _commitScheduleAction(
+    final bool snapshotted = _snapshotCompletedDaysHistory(dayIndices);
+    final WeeklyScheduleActionResult result = _commitScheduleAction(
       _weeklySchedule.upsertSessionForDays(
         dayIndices: dayIndices,
         title: title,
@@ -496,24 +675,63 @@ class ShellController extends ChangeNotifier {
         primaryDayIndex: primaryDayIndex,
       ),
     );
+    if (snapshotted && result.changed) {
+      _persistProgress();
+    }
+    return result;
   }
 
-  WeeklyScheduleActionResult setDayAsRest(int dayIndex) =>
-      _commitScheduleAction(_weeklySchedule.setDayAsRest(dayIndex));
+  WeeklyScheduleActionResult setDayAsRest(int dayIndex) {
+    final bool snapshotted = _snapshotCompletedDaysHistory(<int>{dayIndex});
+    final WeeklyScheduleActionResult result = _commitScheduleAction(
+      _weeklySchedule.setDayAsRest(dayIndex),
+    );
+    if (snapshotted && result.changed) {
+      _persistProgress();
+    }
+    return result;
+  }
 
   WeeklyScheduleActionResult applyManualPlanTemplate(
     ManualPlanTemplate template,
   ) {
+    final bool snapshotted = _snapshotCompletedDaysHistory(
+      _weeklySchedule.completedDays,
+    );
     final Map<int, WorkoutSessionPlan> sessions = template.buildSessions(
       intensity: _profile.intensity,
       recentFeeling: _weeklySchedule.recentFeeling,
     );
-    return _commitScheduleAction(
+    final WeeklyScheduleActionResult result = _commitScheduleAction(
       _weeklySchedule.applyTemplateSchedule(
         sessionsByDay: sessions,
         templateTitle: template.title,
+        todayDayIndex: todayDayIndex,
       ),
     );
+    if (snapshotted && result.changed) {
+      _persistProgress();
+    }
+    return result;
+  }
+
+  bool _snapshotCompletedDaysHistory(Iterable<int> dayIndices) {
+    bool updated = false;
+    for (final int day in dayIndices) {
+      if (!_weeklySchedule.isDayCompleted(day)) {
+        continue;
+      }
+      final List<String>? existing = _trainedByDay[day];
+      if (existing != null && existing.isNotEmpty) {
+        continue;
+      }
+      final WorkoutSessionPlan? session = _weeklySchedule.sessionForDay(day);
+      if (session != null && session.exerciseIds.isNotEmpty) {
+        _trainedByDay[day] = List<String>.unmodifiable(session.exerciseIds);
+        updated = true;
+      }
+    }
+    return updated;
   }
 
   WeeklyScheduleActionResult _commitScheduleAction(
@@ -544,8 +762,9 @@ class ShellController extends ChangeNotifier {
     _weeklySchedule = _weeklySchedule.replaceUpcomingSessions(
       upcomingByDay: upcoming,
       source: draft.sourceLabel,
+      todayDayIndex: todayDayIndex,
     );
-    _selectedDayIndex = kTodayDayIndex;
+    _selectedDayIndex = todayDayIndex;
     _lastScheduleFeedback = '已应用到本周排期，今日训练同步更新';
     _persistWeeklySchedule();
     notifyListeners();
@@ -570,7 +789,9 @@ class ShellController extends ChangeNotifier {
     }
     _isDarkMode = next;
     notifyListeners();
-    unawaited(_storage.setBool(_darkModeKey(_fixture.id), _isDarkMode));
+    _trackBackgroundWrite(
+      _storage.setBool(_darkModeKey(_fixture.id), _isDarkMode),
+    );
   }
 
   void toggleRestSound([bool? enabled]) {
@@ -580,7 +801,9 @@ class ShellController extends ChangeNotifier {
     }
     _restSoundEnabled = next;
     notifyListeners();
-    unawaited(_storage.setBool(_restSoundKey(_fixture.id), _restSoundEnabled));
+    _trackBackgroundWrite(
+      _storage.setBool(_restSoundKey(_fixture.id), _restSoundEnabled),
+    );
   }
 
   void startOnboarding() {
@@ -596,11 +819,23 @@ class ShellController extends ChangeNotifier {
   }
 
   void completeOnboarding(UserProfile updatedProfile) {
-    _recordWeightIfChanged(updatedProfile.weightKg);
+    if (UserProfile.validateBodyMetrics(
+          heightCm: updatedProfile.heightCm,
+          weightKg: updatedProfile.weightKg,
+          age: updatedProfile.age,
+        ) !=
+        null) {
+      return;
+    }
+    final bool weightChanged = _applyWeightIfChanged(updatedProfile.weightKg);
     _profile = updatedProfile.copyWith(onboardingCompleted: true);
     _showOnboarding = false;
     _activeTab = AppTab.today;
-    _persistProfile();
+    if (weightChanged) {
+      _trackBackgroundWrite(_persistWeightBundle());
+    } else {
+      _persistProfile();
+    }
     notifyListeners();
   }
 
@@ -622,6 +857,39 @@ class ShellController extends ChangeNotifier {
     );
     _persistProfile();
     notifyListeners();
+  }
+
+  Future<bool> saveProfileCard({
+    required String nickname,
+    required String signature,
+  }) async {
+    final String trimmedName = nickname.trim();
+    if (trimmedName.isEmpty) {
+      return false;
+    }
+    final UserProfile previousProfile = _profile;
+    _profile = _profile.copyWith(
+      nickname: trimmedName.length > 12
+          ? trimmedName.substring(0, 12)
+          : trimmedName,
+      signature: signature.trim().length > 30
+          ? signature.trim().substring(0, 30)
+          : signature.trim(),
+    );
+    final int rev = _nextRevision();
+    final bool saved = await _storage.setJson(
+      _profileKey(_fixture.id),
+      _buildProfileJson(rev: rev),
+    );
+    if (!saved) {
+      _profile = previousProfile;
+      _lastStorageError = _storageFailureMessage;
+      notifyListeners();
+      return false;
+    }
+    _lastStorageError = null;
+    notifyListeners();
+    return true;
   }
 
   void selectPresetAvatar(String presetId) {
@@ -659,15 +927,76 @@ class ShellController extends ChangeNotifier {
     required double weightKg,
     required int age,
   }) {
-    _recordWeightIfChanged(weightKg);
+    if (UserProfile.validateBodyMetrics(
+          heightCm: heightCm,
+          weightKg: weightKg,
+          age: age,
+        ) !=
+        null) {
+      return;
+    }
+    final bool weightChanged = _applyWeightIfChanged(weightKg);
     _profile = _profile.copyWith(
       gender: gender,
       heightCm: heightCm,
-      weightKg: weightKg,
+      weightKg: double.parse(weightKg.toStringAsFixed(1)),
       age: age,
     );
-    _persistProfile();
+    if (weightChanged) {
+      _trackBackgroundWrite(_persistWeightBundle());
+    } else {
+      _persistProfile();
+    }
     notifyListeners();
+  }
+
+  Future<bool> saveBodyMetrics({
+    required BodyGender gender,
+    required double heightCm,
+    required double weightKg,
+    required int age,
+  }) async {
+    if (UserProfile.validateBodyMetrics(
+          heightCm: heightCm,
+          weightKg: weightKg,
+          age: age,
+        ) !=
+        null) {
+      return false;
+    }
+    final UserProfile previousProfile = _profile;
+    final List<WeightEntry> previousWeights = List<WeightEntry>.from(
+      _weightHistory,
+    );
+    final bool previousWeightLogged = _weightLogged;
+
+    final bool weightChanged = _applyWeightIfChanged(weightKg);
+    _profile = _profile.copyWith(
+      gender: gender,
+      heightCm: heightCm,
+      weightKg: double.parse(weightKg.toStringAsFixed(1)),
+      age: age,
+    );
+
+    final bool saved = weightChanged
+        ? await _persistWeightBundle()
+        : await _storage.setJson(
+            _profileKey(_fixture.id),
+            _buildProfileJson(rev: _nextRevision()),
+          );
+    if (!saved) {
+      _profile = previousProfile;
+      _weightHistory
+        ..clear()
+        ..addAll(previousWeights);
+      _weightLogged = previousWeightLogged;
+      _lastStorageError = _storageFailureMessage;
+      notifyListeners();
+      return false;
+    }
+    _lastStorageError = null;
+    notifyListeners();
+    return true;
   }
 
   void updateGoalAndIntensity({
@@ -728,22 +1057,61 @@ class ShellController extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool addWeightEntry(double weightKg, {String dateIso = '2026-12-09'}) {
+  bool addWeightEntry(double weightKg, {String? dateIso}) {
     if (!weightKg.isFinite || weightKg < 30 || weightKg > 250) {
       return false;
     }
-    final double rounded = double.parse(weightKg.toStringAsFixed(1));
-    _weightHistory.add(WeightEntry(dateIso: dateIso, weightKg: rounded));
-    if (_weightHistory.length > 12) {
-      _weightHistory.removeAt(0);
-    }
-    _weightLogged = true;
-    _profile = _profile.copyWith(weightKg: rounded);
-    _persistProfile();
-    _persistWeightHistory();
-    _persistProgress();
+    _applyWeightEntryInMemory(weightKg, dateIso: dateIso);
+    _trackBackgroundWrite(_persistWeightBundle());
     notifyListeners();
     return true;
+  }
+
+  Future<bool> saveWeightEntry(double weightKg, {String? dateIso}) async {
+    if (!weightKg.isFinite || weightKg < 30 || weightKg > 250) {
+      return false;
+    }
+    final UserProfile previousProfile = _profile;
+    final List<WeightEntry> previousWeights = List<WeightEntry>.from(
+      _weightHistory,
+    );
+    final bool previousWeightLogged = _weightLogged;
+
+    _applyWeightEntryInMemory(weightKg, dateIso: dateIso);
+    final bool saved = await _persistWeightBundle();
+    if (!saved) {
+      _profile = previousProfile;
+      _weightHistory
+        ..clear()
+        ..addAll(previousWeights);
+      _weightLogged = previousWeightLogged;
+      _lastStorageError = _storageFailureMessage;
+      notifyListeners();
+      return false;
+    }
+    _lastStorageError = null;
+    notifyListeners();
+    return true;
+  }
+
+  void _applyWeightEntryInMemory(double weightKg, {String? dateIso}) {
+    final double rounded = double.parse(weightKg.toStringAsFixed(1));
+    final String effectiveDate = (dateIso != null && dateIso.trim().isNotEmpty)
+        ? dateIso.trim()
+        : todayDateIso;
+    final List<WeightEntry> updated = upsertWeightEntry(
+      _weightHistory,
+      WeightEntry(dateIso: effectiveDate, weightKg: rounded),
+      maxDays: kWeightHistoryMaxDays,
+    );
+    _weightHistory
+      ..clear()
+      ..addAll(updated);
+    _weightLogged = true;
+    final double latestWeight = _weightHistory.isNotEmpty
+        ? _weightHistory.last.weightKg
+        : rounded;
+    _profile = _profile.copyWith(weightKg: latestWeight);
   }
 
   WorkoutLog completeWorkout({
@@ -755,12 +1123,14 @@ class ShellController extends ChangeNotifier {
     required Map<String, ExerciseLastRecord> records,
     String? feeling,
   }) {
+    final int currentToday = todayDayIndex;
+    final String currentIso = todayDateIso;
     final List<String> existingTrainedForDay = trainedExerciseIdsForDay(
       dayIndex,
     );
     final bool firstCompletionToday =
-        dayIndex == kTodayDayIndex &&
-        !_weeklySchedule.isDayCompleted(kTodayDayIndex);
+        dayIndex == currentToday &&
+        !_weeklySchedule.isDayCompleted(currentToday);
     final Set<int> nextCompleted = Set<int>.from(_weeklySchedule.completedDays)
       ..add(dayIndex);
     _weeklySchedule = _weeklySchedule.copyWith(
@@ -785,18 +1155,18 @@ class ShellController extends ChangeNotifier {
     _trainedByDay[dayIndex] = mergedDayExerciseIds;
     _exerciseHistory.addAll(records);
 
-    String nextLogId = 'log-2026-12-09-$_nextWorkoutLogSeq';
+    String nextLogId = 'log-$currentIso-$_nextWorkoutLogSeq';
     _nextWorkoutLogSeq += 1;
     while (_workoutLogs.any(
       (WorkoutLog existing) => existing.id == nextLogId,
     )) {
-      nextLogId = 'log-2026-12-09-$_nextWorkoutLogSeq';
+      nextLogId = 'log-$currentIso-$_nextWorkoutLogSeq';
       _nextWorkoutLogSeq += 1;
     }
 
     final WorkoutLog log = WorkoutLog(
       id: nextLogId,
-      dateIso: '2026-12-09',
+      dateIso: currentIso,
       sessionTitle: sessionTitle,
       durationMinutes: clampedMins,
       completedSets: completedSets,
@@ -808,10 +1178,9 @@ class ShellController extends ChangeNotifier {
       _workoutLogs.removeRange(20, _workoutLogs.length);
     }
 
-    _selectedDayIndex = kTodayDayIndex;
+    _selectedDayIndex = currentToday;
     _lastScheduleFeedback = '今天已完成「$sessionTitle」，连续轻打卡 $_streakDays 天';
-    _persistWeeklySchedule();
-    _persistProgress();
+    _trackBackgroundWrite(_persistWorkoutBundle());
     notifyListeners();
     return log;
   }
@@ -833,8 +1202,7 @@ class ShellController extends ChangeNotifier {
         feeling: feeling,
       );
     }
-    _persistWeeklySchedule();
-    _persistProgress();
+    _trackBackgroundWrite(_persistWorkoutBundle());
     notifyListeners();
   }
 
@@ -846,48 +1214,71 @@ class ShellController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _recordWeightIfChanged(double weightKg) {
-    if ((weightKg - _profile.weightKg).abs() < 0.05) {
-      return;
+  bool _applyWeightIfChanged(double weightKg) {
+    if (!weightKg.isFinite ||
+        weightKg < 30 ||
+        weightKg > 250 ||
+        (weightKg - _profile.weightKg).abs() < 0.05) {
+      return false;
     }
     final double rounded = double.parse(weightKg.toStringAsFixed(1));
-    _weightHistory.add(WeightEntry(dateIso: '2026-12-09', weightKg: rounded));
-    if (_weightHistory.length > 12) {
-      _weightHistory.removeAt(0);
-    }
-    _weightLogged = true;
-    _persistWeightHistory();
-    _persistProgress();
-  }
-
-  void _persistProfile() {
-    unawaited(_storage.setJson(_profileKey(_fixture.id), _profile.toJson()));
-  }
-
-  void _persistWeeklySchedule() {
-    unawaited(
-      _storage.setJson(
-        _weeklyScheduleKey(_fixture.id),
-        _weeklySchedule.toJson(),
-      ),
+    final List<WeightEntry> updated = upsertWeightEntry(
+      _weightHistory,
+      WeightEntry(dateIso: todayDateIso, weightKg: rounded),
+      maxDays: kWeightHistoryMaxDays,
     );
+    _weightHistory
+      ..clear()
+      ..addAll(updated);
+    _weightLogged = true;
+    return true;
   }
 
-  void _persistByokConfig() {
-    unawaited(_storage.setJson(_byokKey(_fixture.id), _byokConfig.toJson()));
+  bool _isDisposed = false;
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
   }
 
-  void _persistWeightHistory() {
+  int _nextRevision() {
+    _storageRevision += 1;
+    return _storageRevision;
+  }
+
+  void _trackBackgroundWrite(Future<bool> operation) {
     unawaited(
-      _storage.setJson(_weightHistoryKey(_fixture.id), <String, dynamic>{
-        'entries': _weightHistory.map((WeightEntry e) => e.toJson()).toList(),
+      operation.then((bool ok) {
+        if (_isDisposed) {
+          return;
+        }
+        if (!ok) {
+          _lastStorageError = _storageFailureMessage;
+          notifyListeners();
+        } else if (_lastStorageError != null) {
+          _lastStorageError = null;
+          notifyListeners();
+        }
       }),
     );
   }
 
-  void _persistProgress() {
-    unawaited(
-      _storage.setJson(_progressKey(_fixture.id), <String, dynamic>{
+  Map<String, dynamic> _buildProfileJson({required int rev}) =>
+      <String, dynamic>{..._profile.toJson(), '_rev': rev};
+
+  Map<String, dynamic> _buildWeeklyScheduleJson({required int rev}) =>
+      <String, dynamic>{..._weeklySchedule.toJson(), '_rev': rev};
+
+  Map<String, dynamic> _buildWeightHistoryJson({required int rev}) =>
+      <String, dynamic>{
+        '_rev': rev,
+        'entries': _weightHistory.map((WeightEntry e) => e.toJson()).toList(),
+      };
+
+  Map<String, dynamic> _buildProgressJson({required int rev}) =>
+      <String, dynamic>{
+        '_rev': rev,
         'streakDays': _streakDays,
         'monthMinutes': _monthMinutes,
         'relaxCount': _relaxCount,
@@ -914,7 +1305,102 @@ class ShellController extends ChangeNotifier {
           (int key, List<String> value) =>
               MapEntry<String, dynamic>(key.toString(), value),
         ),
-      }),
+      };
+
+  Future<bool> _persistCoupledBundle(
+    String bundleKey,
+    Map<String, dynamic> bundlePayload,
+  ) {
+    final Map<String, dynamic> existing = Map<String, dynamic>.from(
+      _storage.getJson(_coupledSnapshotKey(_fixture.id)) ??
+          const <String, dynamic>{},
+    );
+    existing[bundleKey] = bundlePayload;
+    return _storage.setJson(_coupledSnapshotKey(_fixture.id), existing);
+  }
+
+  Future<bool> _persistWorkoutBundle() async {
+    final int rev = _nextRevision();
+    final Map<String, dynamic> planJson = _buildWeeklyScheduleJson(rev: rev);
+    final Map<String, dynamic> progressJson = _buildProgressJson(rev: rev);
+    final bool coupledSaved = await _persistCoupledBundle(
+      'workoutBundle',
+      <String, dynamic>{
+        '_rev': rev,
+        'plan': planJson,
+        'progress': progressJson,
+      },
+    );
+    final bool planSaved = await _storage.setJson(
+      _weeklyScheduleKey(_fixture.id),
+      planJson,
+    );
+    final bool progressSaved = await _storage.setJson(
+      _progressKey(_fixture.id),
+      progressJson,
+    );
+    return coupledSaved || (planSaved && progressSaved);
+  }
+
+  Future<bool> _persistWeightBundle() async {
+    final int rev = _nextRevision();
+    final Map<String, dynamic> profileJson = _buildProfileJson(rev: rev);
+    final Map<String, dynamic> weightsJson = _buildWeightHistoryJson(rev: rev);
+    final Map<String, dynamic> progressJson = _buildProgressJson(rev: rev);
+    final bool coupledSaved = await _persistCoupledBundle(
+      'weightBundle',
+      <String, dynamic>{
+        '_rev': rev,
+        'profile': profileJson,
+        'weights': weightsJson,
+        'weightLogged': _weightLogged,
+      },
+    );
+    final bool profileSaved = await _storage.setJson(
+      _profileKey(_fixture.id),
+      profileJson,
+    );
+    final bool weightsSaved = await _storage.setJson(
+      _weightHistoryKey(_fixture.id),
+      weightsJson,
+    );
+    final bool progressSaved = await _storage.setJson(
+      _progressKey(_fixture.id),
+      progressJson,
+    );
+    return coupledSaved || (profileSaved && weightsSaved && progressSaved);
+  }
+
+  void _persistProfile() {
+    _trackBackgroundWrite(
+      _storage.setJson(
+        _profileKey(_fixture.id),
+        _buildProfileJson(rev: _nextRevision()),
+      ),
+    );
+  }
+
+  void _persistWeeklySchedule() {
+    _trackBackgroundWrite(
+      _storage.setJson(
+        _weeklyScheduleKey(_fixture.id),
+        _buildWeeklyScheduleJson(rev: _nextRevision()),
+      ),
+    );
+  }
+
+  void _persistByokConfig() {
+    _trackBackgroundWrite(
+      _storage.setJson(_byokKey(_fixture.id), _byokConfig.toJson()),
+    );
+  }
+
+  void _persistProgress() {
+    _trackBackgroundWrite(
+      _storage.setJson(
+        _progressKey(_fixture.id),
+        _buildProgressJson(rev: _nextRevision()),
+      ),
     );
   }
 }

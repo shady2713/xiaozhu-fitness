@@ -288,7 +288,10 @@ class UserProfile {
     required double heightCm,
     required double weightKg,
   }) {
-    if (heightCm <= 0 || weightKg <= 0) {
+    if (!heightCm.isFinite ||
+        !weightKg.isFinite ||
+        heightCm <= 0 ||
+        weightKg <= 0) {
       return 0;
     }
     final double meters = heightCm / 100.0;
@@ -316,10 +319,16 @@ class UserProfile {
     required double? weightKg,
     required int? age,
   }) {
-    if (heightCm == null || heightCm < 100 || heightCm > 230) {
+    if (heightCm == null ||
+        !heightCm.isFinite ||
+        heightCm < 100 ||
+        heightCm > 230) {
       return '身高请填 100–230 cm';
     }
-    if (weightKg == null || weightKg < 30 || weightKg > 250) {
+    if (weightKg == null ||
+        !weightKg.isFinite ||
+        weightKg < 30 ||
+        weightKg > 250) {
       return '体重请填 30–250 kg';
     }
     if (age == null || age < 12 || age > 100) {
@@ -410,11 +419,13 @@ class UserProfile {
       gender: json['gender'] is String
           ? BodyGender.fromId(json['gender'] as String)
           : fallback.gender,
-      age: json['age'] is num ? (json['age'] as num).round() : fallback.age,
-      heightCm: json['heightCm'] is num
+      age: json['age'] is num && (json['age'] as num).isFinite
+          ? (json['age'] as num).round()
+          : fallback.age,
+      heightCm: json['heightCm'] is num && (json['heightCm'] as num).isFinite
           ? (json['heightCm'] as num).toDouble()
           : fallback.heightCm,
-      weightKg: json['weightKg'] is num
+      weightKg: json['weightKg'] is num && (json['weightKg'] as num).isFinite
           ? (json['weightKg'] as num).toDouble()
           : fallback.weightKg,
       goal: json['goal'] is String
@@ -581,10 +592,17 @@ class WeightEntry {
   };
 
   factory WeightEntry.fromJson(Map<String, dynamic> json) {
+    final double? parsedWeight = json['weightKg'] is num
+        ? (json['weightKg'] as num).toDouble()
+        : null;
     return WeightEntry(
       dateIso: json['dateIso'] is String ? json['dateIso'] as String : '',
-      weightKg: json['weightKg'] is num
-          ? (json['weightKg'] as num).toDouble()
+      weightKg:
+          parsedWeight != null &&
+              parsedWeight.isFinite &&
+              parsedWeight >= 30 &&
+              parsedWeight <= 250
+          ? parsedWeight
           : 54.0,
     );
   }

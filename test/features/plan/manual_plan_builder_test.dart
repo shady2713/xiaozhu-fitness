@@ -101,12 +101,19 @@ void main() {
     expect(restResult.changed, isTrue);
     expect(reloaded.weeklySchedule.sessionForDay(6), isNull);
 
-    // Apply 4-day preset template while keeping completedDays intact
+    // Apply 4-day preset template: clears stale completedDays on overwritten/rest slots while preserving workout history
+    final int logsBeforeTemplate = reloaded.workoutLogs.length;
+    final int streakBeforeTemplate = reloaded.streakDays;
     final WeeklyScheduleActionResult tplResult = reloaded
         .applyManualPlanTemplate(kManualPlanTemplates[1]);
     expect(tplResult.changed, isTrue);
     expect(reloaded.weeklySchedule.plannedCount, 4);
-    expect(reloaded.weeklySchedule.completedDays, containsAll(<int>[0, 1]));
+    expect(reloaded.weeklySchedule.completedDays, isEmpty);
+    expect(reloaded.weeklySchedule.completedCount, 0);
+    expect(reloaded.weeklySchedule.isDayCompleted(1), isFalse);
+    expect(reloaded.workoutLogs.length, logsBeforeTemplate);
+    expect(reloaded.streakDays, streakBeforeTemplate);
+    expect(reloaded.trainedExerciseIdsForDay(0), isNotEmpty);
     expect(reloaded.weeklySchedule.sessionForDay(kTodayDayIndex), isNotNull);
 
     controller.dispose();
