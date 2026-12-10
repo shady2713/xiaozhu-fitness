@@ -102,9 +102,16 @@ class ExerciseEntry {
         .toList(growable: false);
   }
 
+  static final RegExp _querySeparatorPattern = RegExp(r'[\s\u3000、，,;；·/+|｜]+');
+
   bool matchesQuery(String rawQuery) {
-    final String query = rawQuery.trim().toLowerCase();
-    if (query.isEmpty) {
+    final List<String> tokens = rawQuery
+        .trim()
+        .toLowerCase()
+        .split(_querySeparatorPattern)
+        .where((String token) => token.isNotEmpty)
+        .toList(growable: false);
+    if (tokens.isEmpty) {
       return true;
     }
     final String searchable = <String>[
@@ -115,6 +122,6 @@ class ExerciseEntry {
       exerciseType.label,
       ...jointCautionTags,
     ].join(' ').toLowerCase();
-    return searchable.contains(query);
+    return tokens.every(searchable.contains);
   }
 }

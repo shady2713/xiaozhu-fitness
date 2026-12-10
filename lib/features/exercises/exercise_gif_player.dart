@@ -15,6 +15,18 @@ const Color kExerciseGifDarkBackground = Color(0xFF241C18);
 /// Dark-theme soft warm ivory ink used to tint transparent line-art GIFs.
 const Color kExerciseGifDarkInk = Color(0xFFF5E6DA);
 
+/// Notice shown when an exercise's bundled GIF is only an approximate reference.
+const String kExerciseGifApproximateNotice = '近似动作参考 · 请以文字要领为准';
+
+/// Status copy while a bundled GIF asset is still decoding.
+const String kExerciseGifLoadingMessage = '动作演示加载中…';
+
+/// Status copy when a bundled GIF asset fails to load or decode.
+const String kExerciseGifErrorMessage = '动图暂不可用，请参考下方文字要领';
+
+/// Status copy when an exercise has no mapped GIF demonstration asset.
+const String kExerciseGifEmptyMessage = '暂无动图示范，请参考下方文字要领';
+
 /// Resolves the warm stage background color for [brightness].
 Color exerciseGifStageColor(Brightness brightness) {
   return brightness == Brightness.dark
@@ -33,8 +45,9 @@ Color exerciseGifInkColor(Brightness brightness) {
 ///
 /// Automatically tints transparent line-art GIFs for light and dark themes,
 /// supports one-tap play/pause freezing via [TickerMode], honors system
-/// `MediaQuery.disableAnimationsOf(context)`, and offers an optional compact
-/// expandable layout for the immersive workout player.
+/// `MediaQuery.disableAnimationsOf(context)`, annotates approximate reference
+/// demos, distinguishes loading/error/unavailable states, and offers an
+/// optional compact expandable layout for the immersive workout player.
 class ExerciseGifPlayer extends StatefulWidget {
   const ExerciseGifPlayer({
     super.key,
@@ -86,6 +99,7 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
+    final XzColors xzColors = context.xzColors;
     final bool isDark = theme.brightness == Brightness.dark;
     final Color stageColor = exerciseGifStageColor(theme.brightness);
     final Color inkColor = exerciseGifInkColor(theme.brightness);
@@ -95,25 +109,31 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
     final Color badgeBg = isDark
         ? colors.surfaceContainerHigh
         : colors.surfaceContainer;
-    final String? slug = exerciseGifSlugFor(widget.exerciseId);
+    final String? slug = resolvedExerciseGifSlugFor(widget.exerciseId);
     final String? assetPath = exerciseGifAssetPath(widget.exerciseId);
+    final bool hasAsset = assetPath != null;
+    final bool isApproximate =
+        hasAsset && isApproximateExerciseGif(widget.exerciseId);
 
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final bool isPlaying = !_userPaused && !reduceMotion;
+    final bool isPlaying = hasAsset && !_userPaused && !reduceMotion;
     final bool isCompactCollapsed = widget.compact && !_isExpanded;
 
-    final String statusLabel = reduceMotion
+    final String statusLabel = !hasAsset
+        ? '暂无示范'
+        : reduceMotion
         ? '已定格（系统减弱动态）'
         : isPlaying
         ? '播放中'
         : '已暂停';
+    final String approximateSuffix = isApproximate ? ' · 近似动作参考' : '';
     final double stageHeight = isCompactCollapsed ? 108 : 168;
     final double imageExtent = isCompactCollapsed ? 96 : 152;
 
     return Semantics(
       identifier: widget.semanticsId,
       label:
-          '${widget.exerciseName}动作演示 · $statusLabel · ${slug ?? 'unmapped'}',
+          '${widget.exerciseName}动作演示 · $statusLabel · ${slug ?? 'unmapped'}$approximateSuffix',
       container: true,
       explicitChildNodes: true,
       child: Container(
@@ -190,7 +210,7 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
                 Semantics(
                   identifier: 'exercise-gif-toggle-button',
                   button: true,
-                  enabled: !reduceMotion,
+                  enabled: hasAsset && !reduceMotion,
                   label: isPlaying ? '暂停动作演示' : '播放动作演示',
                   container: true,
                   child: _StageControlPill(
@@ -198,23 +218,59 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
                     label: isPlaying ? '暂停' : '播放',
-                    backgroundColor: isPlaying
+                    backgroundColor: isPlaying || !hasAsset
                         ? badgeBg
                         : colors.primaryContainer,
-                    foregroundColor: isPlaying
+                    foregroundColor: isPlaying || !hasAsset
                         ? colors.onSurface
                         : colors.onPrimaryContainer,
-                    onTap: reduceMotion ? null : _togglePlayback,
+                    onTap: (!hasAsset || reduceMotion) ? null : _togglePlayback,
                   ),
                 ),
               ],
             ),
+            if (isApproximate) ...<Widget>[
+              const SizedBox(height: XzSpacing.sp2),
+              Semantics(
+                identifier: 'exercise-gif-approximate-badge',
+                container: true,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: xzColors.secondarySoft,
+                    borderRadius: BorderRadius.circular(XzRadius.sm),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 14,
+                        color: xzColors.onSecondarySoft,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          kExerciseGifApproximateNotice,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: xzColors.onSecondarySoft,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: XzSpacing.sp2),
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.expandable
                   ? _toggleExpanded
-                  : (reduceMotion ? null : _togglePlayback),
+                  : ((!hasAsset || reduceMotion) ? null : _togglePlayback),
               child: AnimatedContainer(
                 duration: XzMotion.resolve(context, XzMotion.medium),
                 curve: XzMotion.curve,
@@ -223,7 +279,7 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: <Widget>[
-                    if (assetPath != null)
+                    if (hasAsset)
                       TickerMode(
                         enabled: isPlaying,
                         child: Image.asset(
@@ -237,13 +293,34 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
                           filterQuality: FilterQuality.medium,
                           gaplessPlayback: false,
                           excludeFromSemantics: true,
+                          frameBuilder:
+                              (
+                                BuildContext context,
+                                Widget child,
+                                int? frame,
+                                bool wasSynchronouslyLoaded,
+                              ) {
+                                if (wasSynchronouslyLoaded || frame != null) {
+                                  return child;
+                                }
+                                return _GifStatePlaceholder(
+                                  semanticsId: 'exercise-gif-loading-state',
+                                  icon: Icons.hourglass_top_rounded,
+                                  message: kExerciseGifLoadingMessage,
+                                  inkColor: inkColor,
+                                  compact: isCompactCollapsed,
+                                );
+                              },
                           errorBuilder:
                               (
                                 BuildContext context,
                                 Object error,
                                 StackTrace? stackTrace,
                               ) {
-                                return _GifFallbackPlaceholder(
+                                return _GifStatePlaceholder(
+                                  semanticsId: 'exercise-gif-error-state',
+                                  icon: Icons.broken_image_outlined,
+                                  message: kExerciseGifErrorMessage,
                                   inkColor: inkColor,
                                   compact: isCompactCollapsed,
                                 );
@@ -251,11 +328,14 @@ class _ExerciseGifPlayerState extends State<ExerciseGifPlayer> {
                         ),
                       )
                     else
-                      _GifFallbackPlaceholder(
+                      _GifStatePlaceholder(
+                        semanticsId: 'exercise-gif-empty-state',
+                        icon: Icons.menu_book_outlined,
+                        message: kExerciseGifEmptyMessage,
                         inkColor: inkColor,
                         compact: isCompactCollapsed,
                       ),
-                    if (!isPlaying)
+                    if (hasAsset && !isPlaying)
                       Positioned(
                         right: 4,
                         bottom: 4,
@@ -363,34 +443,48 @@ class _StageControlPill extends StatelessWidget {
   }
 }
 
-class _GifFallbackPlaceholder extends StatelessWidget {
-  const _GifFallbackPlaceholder({
+class _GifStatePlaceholder extends StatelessWidget {
+  const _GifStatePlaceholder({
+    required this.semanticsId,
+    required this.icon,
+    required this.message,
     required this.inkColor,
     required this.compact,
   });
 
+  final String semanticsId;
+  final IconData icon;
+  final String message;
   final Color inkColor;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Icon(
-          Icons.accessibility_new_rounded,
-          size: compact ? 36 : 48,
-          color: inkColor.withValues(alpha: 0.55),
+    return Semantics(
+      identifier: semanticsId,
+      container: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: XzSpacing.sp3),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              icon,
+              size: compact ? 32 : 42,
+              color: inkColor.withValues(alpha: 0.55),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: inkColor.withValues(alpha: 0.78),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          '动作演示加载中',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: inkColor.withValues(alpha: 0.7),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

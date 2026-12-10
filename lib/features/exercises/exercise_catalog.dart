@@ -78,43 +78,62 @@ abstract final class ExerciseCatalog {
     List<String>? ownedEquipmentIds,
     List<BodyLimitation> limitations = const <BodyLimitation>[],
   }) {
+    final bool hasLimitations = limitations.isNotEmpty;
+    bool isSafe(ExerciseEntry item) =>
+        item.conflictingLimitations(limitations).isEmpty;
+    bool isOwned(ExerciseEntry item) =>
+        ownedEquipmentIds != null &&
+        item.isSupportedByEquipment(ownedEquipmentIds);
+
     final List<ExerciseEntry> candidates = <ExerciseEntry>[];
+    final Set<String> seenIds = <String>{exercise.id};
     for (final String altId in exercise.alternativeIds) {
       final ExerciseEntry? entry = _byId[altId];
-      if (entry != null && entry.id != exercise.id) {
+      if (entry == null || !seenIds.add(entry.id)) {
+        continue;
+      }
+      if (!hasLimitations || isSafe(entry)) {
         candidates.add(entry);
       }
     }
-    if (candidates.length < 2) {
+
+    if (ownedEquipmentIds != null && candidates.length > 1) {
+      candidates.sort(
+        (ExerciseEntry a, ExerciseEntry b) =>
+            (isOwned(b) ? 1 : 0) - (isOwned(a) ? 1 : 0),
+      );
+    }
+
+    final int targetCount = hasLimitations ? 3 : 2;
+    if (candidates.length < targetCount) {
+      final List<ExerciseEntry> fallbackPool = <ExerciseEntry>[];
       for (final ExerciseEntry item in all) {
-        if (item.muscleGroupId == exercise.muscleGroupId &&
-            item.id != exercise.id &&
-            !candidates.any((ExerciseEntry c) => c.id == item.id)) {
-          candidates.add(item);
-          if (candidates.length >= 3) {
-            break;
-          }
+        if (item.muscleGroupId != exercise.muscleGroupId ||
+            seenIds.contains(item.id)) {
+          continue;
+        }
+        if (hasLimitations && !isSafe(item)) {
+          continue;
+        }
+        fallbackPool.add(item);
+      }
+
+      if (ownedEquipmentIds != null && fallbackPool.length > 1) {
+        fallbackPool.sort(
+          (ExerciseEntry a, ExerciseEntry b) =>
+              (isOwned(b) ? 1 : 0) - (isOwned(a) ? 1 : 0),
+        );
+      }
+
+      for (final ExerciseEntry fallback in fallbackPool) {
+        candidates.add(fallback);
+        seenIds.add(fallback.id);
+        if (candidates.length >= 3) {
+          break;
         }
       }
     }
 
-    if (ownedEquipmentIds == null && limitations.isEmpty) {
-      return List<ExerciseEntry>.unmodifiable(candidates);
-    }
-
-    int score(ExerciseEntry item) {
-      int value = 0;
-      if (ownedEquipmentIds != null &&
-          item.isSupportedByEquipment(ownedEquipmentIds)) {
-        value += 2;
-      }
-      if (item.conflictingLimitations(limitations).isEmpty) {
-        value += 2;
-      }
-      return value;
-    }
-
-    candidates.sort((ExerciseEntry a, ExerciseEntry b) => score(b) - score(a));
     return List<ExerciseEntry>.unmodifiable(candidates);
   }
 }

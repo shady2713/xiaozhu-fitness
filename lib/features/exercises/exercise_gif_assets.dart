@@ -195,14 +195,62 @@ const Map<String, String> kExerciseGifSlugById = <String, String>{
   'cable-goblet-squat': 'goblet-squat',
 };
 
-/// Returns the GIF slug for [exerciseId], or `null` if unmapped.
+/// Accuracy classification of an exercise's bundled offline GIF demonstration.
+enum ExerciseGifMatchType {
+  /// Bundled GIF matches the target exercise's primary movement pattern closely.
+  exact,
+
+  /// No 1:1 GIF exists in the offline bundle; GIF only illustrates a related
+  /// muscle/movement reference and users should follow the written cues.
+  approximate,
+}
+
+/// Curated GIF slug overrides that correct clear mismatches from the baseline
+/// `assets/exercises/mapping.json` using closer bundled offline GIFs.
+const Map<String, String> kExerciseGifSlugOverrides = <String, String>{
+  'glute-bridge-hold': 'glute-bridge',
+  'band-chest-press': 'machine-chest-press',
+};
+
+/// Exercises whose bundled offline GIF is only an approximate movement reference.
+const Set<String> kApproximateExerciseGifIds = <String>{
+  'wall-angel',
+  'db-pullover',
+  'band-chest-press',
+  'db-renegade-row',
+  'glute-bridge-hold',
+  'towel-isometric-curl',
+  'triceps-floor-dip',
+  'towel-lat-slide',
+  'db-zottman-curl',
+  'machine-ab-crunch',
+};
+
+/// Returns the baseline GIF slug from [kExerciseGifSlugById] for [exerciseId],
+/// or `null` if unmapped.
 String? exerciseGifSlugFor(String exerciseId) =>
     kExerciseGifSlugById[exerciseId];
+
+/// Returns the effective runtime GIF slug for [exerciseId] after applying
+/// curated corrections in [kExerciseGifSlugOverrides], or `null` if unmapped.
+String? resolvedExerciseGifSlugFor(String exerciseId) =>
+    kExerciseGifSlugOverrides[exerciseId] ?? kExerciseGifSlugById[exerciseId];
+
+/// Returns whether [exerciseId]'s bundled GIF is an exact or approximate match.
+ExerciseGifMatchType exerciseGifMatchTypeFor(String exerciseId) {
+  return kApproximateExerciseGifIds.contains(exerciseId)
+      ? ExerciseGifMatchType.approximate
+      : ExerciseGifMatchType.exact;
+}
+
+/// Returns `true` when [exerciseId] only has an approximate reference GIF.
+bool isApproximateExerciseGif(String exerciseId) =>
+    exerciseGifMatchTypeFor(exerciseId) == ExerciseGifMatchType.approximate;
 
 /// Returns the bundled offline asset path (`assets/exercises/<slug>.gif`) for
 /// [exerciseId], or `null` if [exerciseId] has no mapped GIF.
 String? exerciseGifAssetPath(String exerciseId) {
-  final String? slug = kExerciseGifSlugById[exerciseId];
+  final String? slug = resolvedExerciseGifSlugFor(exerciseId);
   if (slug == null || slug.isEmpty) {
     return null;
   }

@@ -253,8 +253,9 @@ class _ExerciseDetailSheetBodyState extends State<_ExerciseDetailSheetBody> {
                         icon: Icons.shield_outlined,
                         background: xzColors.secondarySoft,
                         foreground: xzColors.onSecondarySoft,
-                        text:
-                            '你记录了${conflicts.map((BodyLimitation c) => c.label).join('、')}需要留意，建议降低幅度或直接切换下方护关节替代动作。',
+                        text: alternatives.isNotEmpty
+                            ? '你记录了${conflicts.map((BodyLimitation c) => c.label).join('、')}需要留意，建议降低幅度或直接切换下方护关节替代动作。'
+                            : '你记录了${conflicts.map((BodyLimitation c) => c.label).join('、')}需要留意，当前肌群暂未找到完全避开该限制的替代动作，建议先减小幅度或咨询私教。',
                       ),
                     ],
                     if (!hasEquipment) ...<Widget>[
@@ -438,6 +439,18 @@ class _ExerciseDetailSheetBodyState extends State<_ExerciseDetailSheetBody> {
                               ),
                             );
                           }).toList(),
+                        ),
+                      ),
+                    ] else if (profile.limitations.isNotEmpty) ...<Widget>[
+                      const XzSectionHeader(title: '同肌群替代动作'),
+                      Semantics(
+                        identifier: 'exercise-detail-alternatives-empty',
+                        container: true,
+                        child: _NoticeBanner(
+                          icon: Icons.health_and_safety_outlined,
+                          background: xzColors.secondarySoft,
+                          foreground: xzColors.onSecondarySoft,
+                          text: '当前肌群暂未找到完全避开你所选身体限制的替代动作，建议先减小动作幅度、缩短组数，或点下方「问私教」获取温和替代建议。',
                         ),
                       ),
                     ],
