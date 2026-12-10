@@ -184,6 +184,7 @@ class _WeightTrendPainter extends CustomPainter {
       text: TextSpan(
         text: text,
         style: TextStyle(
+          fontFamily: kXiaozhuFontFamily,
           color: color,
           fontSize: fontSize,
           fontWeight: fontWeight,
@@ -297,6 +298,7 @@ class _WeightLogSheetBodyState extends State<_WeightLogSheetBody> {
               container: true,
               child: TextField(
                 controller: _inputController,
+                autofocus: true,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),

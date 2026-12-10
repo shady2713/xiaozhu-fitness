@@ -6,6 +6,23 @@ export interface CleanMonitor {
   assertClean: () => void;
 }
 
+const STATIC_ASSET_EXT_RE =
+  /\.(css|gif|ico|jpe?g|js|json|mjs|otf|png|svg|ttf|wasm|webp|woff2?)$/i;
+
+function isStaticAssetUrl(rawUrl: string): boolean {
+  try {
+    const pathname = new URL(rawUrl).pathname;
+    return (
+      pathname.startsWith('/assets/') ||
+      pathname.startsWith('/canvaskit/') ||
+      pathname.startsWith('/icons/') ||
+      STATIC_ASSET_EXT_RE.test(pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function attachCleanMonitor(page: Page): CleanMonitor {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
@@ -22,8 +39,17 @@ export function attachCleanMonitor(page: Page): CleanMonitor {
   });
 
   page.on('response', (response) => {
-    if (response.status() >= 400) {
-      failedResponses.push(`${response.status()} ${response.url()}`);
+    const status = response.status();
+    const url = response.url();
+    if (status >= 400) {
+      failedResponses.push(`${status} ${url}`);
+      return;
+    }
+    if (isStaticAssetUrl(url)) {
+      const contentType = (response.headers()['content-type'] || '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        failedResponses.push(`HTML fallback for static asset (${status}): ${url}`);
+      }
     }
   });
 

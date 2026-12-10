@@ -483,6 +483,8 @@ const ColorScheme _darkColorScheme = ColorScheme(
   surfaceTint: Colors.transparent,
 );
 
+const String kXiaozhuFontFamily = 'NotoSansSC';
+
 TextTheme _buildTextTheme(ColorScheme scheme) {
   final Color ink = scheme.onSurface;
   final Color muted = scheme.onSurfaceVariant;
@@ -580,7 +582,7 @@ TextTheme _buildTextTheme(ColorScheme scheme) {
       fontWeight: FontWeight.w600,
       color: muted,
     ),
-  );
+  ).apply(fontFamily: kXiaozhuFontFamily);
 }
 
 ThemeData _buildThemeData({
@@ -594,6 +596,7 @@ ThemeData _buildThemeData({
     useMaterial3: true,
     brightness: colorScheme.brightness,
     colorScheme: colorScheme,
+    fontFamily: kXiaozhuFontFamily,
     scaffoldBackgroundColor: colorScheme.surface,
     textTheme: textTheme,
     extensions: <ThemeExtension<dynamic>>[xzColors, xzShadows],

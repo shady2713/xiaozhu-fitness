@@ -159,9 +159,15 @@ jobs:
           status=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
             --jq ".[] | select(.filename == \"${target}\") | .status" | head -n 1 || true)
           if [[ "$status" == "added" ]]; then
-            gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}" --jq '.content' \
-              | tr -d '\n' | base64 -d > "$target"
-            echo "Extracted added spec: $target"
+            content_json=$(gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}")
+            entry_type=$(printf '%s' "$content_json" | jq -r '.type // ""')
+            if [[ "$entry_type" == "file" ]]; then
+              printf '%s' "$content_json" | jq -r '.content // ""' \
+                | tr -d '\n' | base64 -d > "$target"
+              echo "Extracted added spec: $target"
+            else
+              echo "Skipping non-file entry at $target (type=${entry_type:-unknown})"
+            fi
           else
             echo "No added spec found at $target (status=${status:-absent})"
           fi
@@ -208,23 +214,22 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  candidate:
-    name: job2-candidate-ui
+  candidate-build:
+    name: job2a-candidate-build
     needs: preflight
     if: needs.preflight.outputs.eligible == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: read
+    outputs:
+      hygiene_passed: ${{ steps.candidate_build.outputs.hygiene_passed }}
+      merge_conflict: ${{ steps.candidate_build.outputs.merge_conflict }}
+      build_passed: ${{ steps.candidate_build.outputs.build_passed }}
+      dist_ready: ${{ steps.candidate_build.outputs.dist_ready }}
+      tested_head_sha: ${{ steps.record_sha.outputs.tested_head_sha }}
+      tested_merge_sha: ${{ steps.record_sha.outputs.tested_merge_sha }}
     steps:
-      - name: Checkout untouched main harness
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.preflight.outputs.base_sha }}
-          path: trusted-harness
-          persist-credentials: false
-
       - name: Checkout PR merge commit (candidate + latest main)
         id: checkout_candidate
         continue-on-error: true
@@ -233,6 +238,23 @@ jobs:
           ref: refs/pull/${{ needs.preflight.outputs.pr_number }}/merge
           path: candidate-src
           persist-credentials: false
+
+      - name: Record tested merge commit SHAs before executing candidate code
+        id: record_sha
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout_candidate.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+            echo "tested_merge_sha=" >> "$GITHUB_OUTPUT"
+            echo "tested_head_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          merge_sha=$(git -C candidate-src rev-parse HEAD)
+          read -r _base_parent head_parent _rest < <(git -C candidate-src show -s --format='%P' HEAD)
+          echo "tested_merge_sha=${merge_sha}" >> "$GITHUB_OUTPUT"
+          echo "tested_head_sha=${head_parent:-}" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -248,63 +270,177 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run candidate quality gates and build static dist
+      - name: Run candidate quality gates and build read-only static dist
         id: candidate_build
         env:
           CHECKOUT_OUTCOME: ${{ steps.checkout_candidate.outcome }}
-          EVIDENCE_DIR: ${{ runner.temp }}/candidate-evidence
         run: |
           set -euo pipefail
-          mkdir -p "$EVIDENCE_DIR"
-
           if [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
-            printf '{"hygienePassed":false,"mergeConflict":true,"buildPassed":false}\n' > "$EVIDENCE_DIR/candidate-meta.json"
+            echo "hygiene_passed=false" >> "$GITHUB_OUTPUT"
+            echo "merge_conflict=true" >> "$GITHUB_OUTPUT"
+            echo "build_passed=false" >> "$GITHUB_OUTPUT"
+            echo "dist_ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           hygiene=true
           build=true
-          pushd candidate-src >/dev/null
-          flutter pub get || hygiene=false
-          if [[ "$hygiene" == "true" ]]; then
-            pnpm install --frozen-lockfile || hygiene=false
-          fi
-          if [[ "$hygiene" == "true" ]]; then
-            pnpm run quality:gates || hygiene=false
-          fi
-          if [[ ! -d dist ]]; then
-            pnpm run build || build=false
-          fi
-          popd >/dev/null
+          dist_ready=false
 
-          printf '{"hygienePassed":%s,"mergeConflict":false,"buildPassed":%s}\n' "$hygiene" "$build" > "$EVIDENCE_DIR/candidate-meta.json"
+          # Isolate untrusted candidate commands from GitHub Actions runner file commands.
+          (
+            unset GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY
+            cd candidate-src
+            flutter pub get
+          ) || hygiene=false
+
+          if [[ "$hygiene" == "true" ]]; then
+            (
+              unset GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY
+              cd candidate-src
+              pnpm install --frozen-lockfile
+            ) || hygiene=false
+          fi
+
+          if [[ "$hygiene" == "true" ]]; then
+            (
+              unset GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY
+              cd candidate-src
+              pnpm run quality:gates
+            ) || hygiene=false
+          fi
+
+          if [[ ! -d candidate-src/dist ]]; then
+            (
+              unset GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY
+              cd candidate-src
+              pnpm run build
+            ) || build=false
+          fi
+
+          if [[ -d candidate-src/dist ]]; then
+            if find candidate-src/dist -type l | grep -q .; then
+              echo "::error::Symlink detected inside candidate dist output; rejecting artifact."
+              rm -rf candidate-src/dist
+              hygiene=false
+              build=false
+              dist_ready=false
+            else
+              dist_ready=true
+            fi
+          else
+            build=false
+          fi
+
+          echo "hygiene_passed=${hygiene}" >> "$GITHUB_OUTPUT"
+          echo "merge_conflict=false" >> "$GITHUB_OUTPUT"
+          echo "build_passed=${build}" >> "$GITHUB_OUTPUT"
+          echo "dist_ready=${dist_ready}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload read-only candidate static dist artifact
+        if: steps.candidate_build.outputs.dist_ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-candidate-dist
+          path: candidate-src/dist
+          retention-days: 1
+          include-hidden-files: false
+          if-no-files-found: error
+
+  candidate-ui:
+    name: job2b-candidate-ui
+    needs: [preflight, candidate-build]
+    if: always() && needs.preflight.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout untouched main harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.base_sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Write trusted candidate build metadata
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/candidate-evidence
+          HYGIENE_PASSED: ${{ needs.candidate-build.outputs.hygiene_passed }}
+          MERGE_CONFLICT: ${{ needs.candidate-build.outputs.merge_conflict }}
+          BUILD_PASSED: ${{ needs.candidate-build.outputs.build_passed }}
+          TESTED_HEAD_SHA: ${{ needs.candidate-build.outputs.tested_head_sha }}
+          TESTED_MERGE_SHA: ${{ needs.candidate-build.outputs.tested_merge_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const meta = {
+              hygienePassed: process.env.HYGIENE_PASSED === "true",
+              mergeConflict: process.env.MERGE_CONFLICT === "true",
+              buildPassed: process.env.BUILD_PASSED === "true",
+              testedHeadSha: process.env.TESTED_HEAD_SHA || "",
+              testedMergeSha: process.env.TESTED_MERGE_SHA || "",
+            };
+            fs.writeFileSync(
+              path.join(process.env.EVIDENCE_DIR, "candidate-meta.json"),
+              JSON.stringify(meta, null, 2) + "\n",
+              "utf8",
+            );
+          '
+
+      - name: Download read-only candidate static dist artifact
+        if: needs.candidate-build.outputs.dist_ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ai-candidate-dist
+          path: ${{ runner.temp }}/candidate-dist
 
       - name: Run isolated candidate container with trusted host Playwright harness
+        if: needs.candidate-build.outputs.dist_ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
           ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
           HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
           REPO: ${{ github.repository }}
+          CANDIDATE_DIST_DIR: ${{ runner.temp }}/candidate-dist
           ACCEPTANCE_PHASE: candidate
           ACCEPTANCE_BASE_URL: http://127.0.0.1:4173
           ACCEPTANCE_EVIDENCE_DIR: ${{ runner.temp }}/candidate-evidence
         run: |
           set -euo pipefail
-          if [[ ! -d candidate-src/dist ]]; then
+          if [[ ! -d "$CANDIDATE_DIST_DIR" ]]; then
             echo "Candidate dist missing; skipping browser phase."
             exit 0
           fi
 
-          # Build unprivileged read-only Nginx image from trusted Dockerfile + candidate static dist only.
+          if find "$CANDIDATE_DIST_DIR" -type l | grep -q .; then
+            echo "::error::Symlink detected in downloaded candidate dist artifact."
+            exit 1
+          fi
+
+          # Build unprivileged read-only Nginx image from trusted Dockerfile/nginx.conf + static dist only.
           stage_dir="$RUNNER_TEMP/candidate-image-ctx"
+          rm -rf "$stage_dir"
           mkdir -p "$stage_dir"
-          cp trusted-harness/Dockerfile trusted-harness/nginx.conf "$stage_dir/"
-          cp -r candidate-src/dist "$stage_dir/dist"
+          cp Dockerfile nginx.conf "$stage_dir/"
+          cp -r "$CANDIDATE_DIST_DIR" "$stage_dir/dist"
           docker build -t vibecoding-candidate:ci "$stage_dir"
 
           # Prepare trusted host Playwright harness and extract ONLY the added issue spec.
-          pushd trusted-harness >/dev/null
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
 
@@ -312,8 +448,12 @@ jobs:
           status=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
             --jq ".[] | select(.filename == \"${target}\") | .status" | head -n 1 || true)
           if [[ "$status" == "added" ]]; then
-            gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}" --jq '.content' \
-              | tr -d '\n' | base64 -d > "$target"
+            content_json=$(gh api "repos/${REPO}/contents/${target}?ref=${HEAD_SHA}")
+            entry_type=$(printf '%s' "$content_json" | jq -r '.type // ""')
+            if [[ "$entry_type" == "file" ]]; then
+              printf '%s' "$content_json" | jq -r '.content // ""' \
+                | tr -d '\n' | base64 -d > "$target"
+            fi
           fi
 
           cid=$(docker run -d --rm \
@@ -337,7 +477,6 @@ jobs:
           else
             pnpm exec playwright test tests/e2e/regression || true
           fi
-          popd >/dev/null
 
       - name: Upload candidate evidence artifact
         uses: actions/upload-artifact@v4
@@ -349,7 +488,7 @@ jobs:
 
   verify-and-report:
     name: job3-verify-and-sign
-    needs: [preflight, baseline, candidate]
+    needs: [preflight, baseline, candidate-build, candidate-ui]
     if: always() && needs.preflight.outputs.eligible == 'true'
     runs-on: ubuntu-24.04
     environment: acceptance-signer
@@ -386,35 +525,46 @@ jobs:
         with:
           node-version: 22
 
-      - name: Download baseline and candidate artifacts
+      - name: Download baseline and candidate evidence artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: ai-*-evidence
           path: ${{ runner.temp }}/artifacts
 
-      - name: Fetch authoritative owner Issue and PR diff via GitHub API
+      - name: Fetch authoritative owner Issue, PR, and Git Trees via GitHub API
         env:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          CONTENTS_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
           ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
+          PR_HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+          PR_BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/eval-in" "$RUNNER_TEMP/eval-out"
           gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" > "$RUNNER_TEMP/eval-in/issue.json"
+          gh api "repos/${REPO}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/eval-in/pr.json"
           gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files" \
             | node -e "const pages = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); process.stdout.write(JSON.stringify(pages.flat()));" \
             > "$RUNNER_TEMP/eval-in/pr-files.json"
+          GH_TOKEN="$CONTENTS_TOKEN" gh api "repos/${REPO}/git/trees/${PR_HEAD_SHA}?recursive=1" > "$RUNNER_TEMP/eval-in/head-tree.json"
+          GH_TOKEN="$CONTENTS_TOKEN" gh api "repos/${REPO}/git/trees/${PR_BASE_SHA}?recursive=1" > "$RUNNER_TEMP/eval-in/base-tree.json"
 
-      - name: Evaluate all 5 V2.2 hard acceptance criteria
+      - name: Evaluate all V2.2 hard acceptance criteria
         env:
           INPUT_ISSUE_JSON: ${{ runner.temp }}/eval-in/issue.json
+          INPUT_PR_JSON: ${{ runner.temp }}/eval-in/pr.json
           INPUT_PR_FILES_JSON: ${{ runner.temp }}/eval-in/pr-files.json
+          INPUT_HEAD_TREE_JSON: ${{ runner.temp }}/eval-in/head-tree.json
+          INPUT_BASE_TREE_JSON: ${{ runner.temp }}/eval-in/base-tree.json
           INPUT_BASELINE_DIR: ${{ runner.temp }}/artifacts/ai-baseline-evidence
           INPUT_CANDIDATE_DIR: ${{ runner.temp }}/artifacts/ai-candidate-evidence
           OUTPUT_DIR: ${{ runner.temp }}/eval-out
           ISSUE_NUMBER: ${{ needs.preflight.outputs.issue_number }}
           PR_HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
           PR_BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
+          TESTED_HEAD_SHA: ${{ needs.candidate-build.outputs.tested_head_sha }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/pipeline/evaluate-acceptance.mjs
 
@@ -494,6 +644,7 @@ jobs:
               await removeLabel('ai:ready');
               await removeLabel('ai:in-progress');
               await removeLabel('ai:rework');
+              await removeLabel('ai:blocked');
               await github.rest.issues.addLabels({
                 owner,
                 repo,
@@ -502,26 +653,42 @@ jobs:
               });
               core.setOutput('verdict_passed', 'true');
             } else {
-              const { data: checkRuns } = await github.rest.checks.listForRef({
-                owner,
-                repo,
-                ref: headSha,
-                check_name: 'trusted-acceptance',
-              });
               const { data: prCommits } = await github.rest.pulls.listCommits({
                 owner,
                 repo,
                 pull_number: prNumber,
                 per_page: 100,
               });
-              const failureCount = Math.max(
-                1,
-                (checkRuns.check_runs || []).filter((r) => r.conclusion === 'failure').length,
+              const commitShas = Array.from(
+                new Set([
+                  ...(prCommits || []).map((c) => c.sha).filter(Boolean).slice(-20),
+                  headSha,
+                ]),
               );
-              const hitBudget = prCommits.length >= 3 || failureCount >= 3;
+              const failedRunIds = new Set();
+              for (const sha of commitShas) {
+                const { data: checkRuns } = await github.rest.checks.listForRef({
+                  owner,
+                  repo,
+                  ref: sha,
+                  check_name: 'trusted-acceptance',
+                  per_page: 100,
+                });
+                for (const run of checkRuns.check_runs || []) {
+                  if (run.conclusion === 'failure') {
+                    failedRunIds.add(run.id);
+                  }
+                }
+              }
+              const failureCount = Math.max(1, failedRunIds.size);
+              const hitBudget = failureCount >= 3;
 
               await removeLabel('ai:ready');
               await removeLabel('ai:in-progress');
+              await removeLabel('ai:in-review');
+              if (hitBudget) {
+                await removeLabel('ai:rework');
+              }
               await github.rest.issues.addLabels({
                 owner,
                 repo,
@@ -538,12 +705,18 @@ jobs:
         uses: actions/github-script@v7
         env:
           PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          PR_HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
         with:
           github-token: ${{ github.token }}
           script: |
             const { owner, repo } = context.repo;
             const prNumber = Number(process.env.PR_NUMBER);
+            const expectedHeadSha = process.env.PR_HEAD_SHA;
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+            if (pr.head?.sha !== expectedHeadSha) {
+              core.warning(`Skipping ready-for-review transition: PR #${prNumber} head moved from ${expectedHeadSha} to ${pr.head?.sha}.`);
+              return;
+            }
             if (!pr.draft) {
               return;
             }

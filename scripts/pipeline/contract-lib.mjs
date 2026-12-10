@@ -175,6 +175,88 @@ export function parseWorkOrderContract(issueBody) {
   };
 }
 
+const ALLOWED_REGULAR_FILE_MODES = new Set(['100644', '100755']);
+
+function isInvalidRepoPath(normPath, rawPath) {
+  if (!normPath) {
+    return true;
+  }
+  if (String(rawPath || '').includes('\0')) {
+    return true;
+  }
+  if (path.isAbsolute(normPath) || path.posix.isAbsolute(normPath)) {
+    return true;
+  }
+  return normPath.split('/').includes('..');
+}
+
+function isTestFilePath(filePath) {
+  return (
+    filePath.startsWith('tests/') ||
+    filePath.startsWith('test/') ||
+    /_test\.dart$/.test(filePath) ||
+    /\.(test|spec)\.(ts|tsx|js|mjs|cjs)$/.test(filePath)
+  );
+}
+
+function getDisallowedModeReason(file, displayPath) {
+  const mode = String(file.mode || '').trim();
+  if (mode && !ALLOWED_REGULAR_FILE_MODES.has(mode)) {
+    return `禁止提交符号链接、子模块或非常规文件模式 (mode=${mode})：${displayPath}`;
+  }
+  const previousMode = String(file.previous_mode || '').trim();
+  if (previousMode && !ALLOWED_REGULAR_FILE_MODES.has(previousMode)) {
+    return `禁止修改或重命名符号链接/子模块 (previous_mode=${previousMode})：${displayPath}`;
+  }
+  const entryType = String(file.type || '').trim().toLowerCase();
+  if (entryType === 'symlink' || entryType === 'submodule') {
+    return `禁止提交符号链接或子模块 (type=${entryType})：${displayPath}`;
+  }
+  const patch = String(file.patch || '');
+  if (
+    /(?:new|old|deleted) file mode (120000|160000)/.test(patch) ||
+    /^[+-]Subproject commit [0-9a-f]{40}/m.test(patch)
+  ) {
+    return `禁止提交符号链接或子模块：${displayPath}`;
+  }
+  return '';
+}
+
+export function enrichPrFilesWithTreeModes(prFiles, headTree = null, baseTree = null) {
+  const headModeMap = new Map();
+  for (const entry of headTree?.tree || []) {
+    if (entry?.path && entry?.mode) {
+      headModeMap.set(normalizeRepoPath(entry.path), String(entry.mode));
+    }
+  }
+
+  const baseModeMap = new Map();
+  for (const entry of baseTree?.tree || []) {
+    if (entry?.path && entry?.mode) {
+      baseModeMap.set(normalizeRepoPath(entry.path), String(entry.mode));
+    }
+  }
+
+  return (prFiles || []).map((file) => {
+    const status = String(file.status || 'modified').toLowerCase();
+    const normName = normalizeRepoPath(file.filename);
+    const normPrev = file.previous_filename ? normalizeRepoPath(file.previous_filename) : '';
+
+    const resolvedMode =
+      file.mode ||
+      (status === 'removed' ? baseModeMap.get(normName) : headModeMap.get(normName)) ||
+      '';
+    const resolvedPreviousMode =
+      file.previous_mode || (normPrev ? baseModeMap.get(normPrev) : '') || '';
+
+    return {
+      ...file,
+      ...(resolvedMode ? { mode: resolvedMode } : {}),
+      ...(resolvedPreviousMode ? { previous_mode: resolvedPreviousMode } : {}),
+    };
+  });
+}
+
 export function validatePrDiff(prFiles, contract, issueNumber = null) {
   const violations = [];
   let totalAdditions = 0;
@@ -187,32 +269,75 @@ export function validatePrDiff(prFiles, contract, issueNumber = null) {
   for (const file of prFiles || []) {
     const filename = normalizeRepoPath(file.filename);
     const status = String(file.status || 'modified').toLowerCase();
+    const hasPrevious =
+      file.previous_filename != null && String(file.previous_filename).trim() !== '';
+    const previousFilename = hasPrevious ? normalizeRepoPath(file.previous_filename) : '';
+    const displayPath = previousFilename ? `${previousFilename} -> ${filename}` : filename;
+
     totalAdditions += Number(file.additions || 0);
     totalDeletions += Number(file.deletions || 0);
 
-    if (!filename || filename.includes('..') || path.isAbsolute(filename)) {
+    if (isInvalidRepoPath(filename, file.filename)) {
       violations.push(`非法文件路径：${file.filename}`);
       continue;
     }
 
-    if (
-      String(file.mode || '') === '120000' ||
-      String(file.mode || '') === '160000' ||
-      /new file mode (120000|160000)/.test(String(file.patch || ''))
-    ) {
-      violations.push(`禁止提交符号链接或子模块：${filename}`);
+    if (status === 'renamed' && !previousFilename) {
+      violations.push(`重命名变更缺少源路径 previous_filename：${filename}`);
       continue;
     }
 
-    const hitForbidden = contract.forbiddenPaths.find((rule) => matchPathRule(filename, rule));
-    if (hitForbidden) {
-      violations.push(`触碰禁区 (${hitForbidden})：${filename}`);
+    if (hasPrevious && isInvalidRepoPath(previousFilename, file.previous_filename)) {
+      violations.push(`非法重命名源路径：${file.previous_filename}`);
       continue;
     }
 
-    const hitAllowed = contract.allowedPaths.some((rule) => matchPathRule(filename, rule));
-    if (!hitAllowed) {
-      violations.push(`超出允许改动路径：${filename}`);
+    const modeViolation = getDisallowedModeReason(file, displayPath);
+    if (modeViolation) {
+      violations.push(modeViolation);
+      continue;
+    }
+
+    const pathsToCheck = previousFilename
+      ? [
+          { repoPath: previousFilename, isPrevious: true },
+          { repoPath: filename, isPrevious: false },
+        ]
+      : [{ repoPath: filename, isPrevious: false }];
+
+    let hitAnyForbidden = false;
+    for (const entry of pathsToCheck) {
+      const hitForbidden = contract.forbiddenPaths.find((rule) =>
+        matchPathRule(entry.repoPath, rule),
+      );
+      if (hitForbidden) {
+        violations.push(
+          entry.isPrevious
+            ? `重命名源路径触碰禁区 (${hitForbidden})：${displayPath}`
+            : `触碰禁区 (${hitForbidden})：${displayPath}`,
+        );
+        hitAnyForbidden = true;
+      }
+    }
+    if (hitAnyForbidden) {
+      continue;
+    }
+
+    let outOfScope = false;
+    for (const entry of pathsToCheck) {
+      const hitAllowed = contract.allowedPaths.some((rule) =>
+        matchPathRule(entry.repoPath, rule),
+      );
+      if (!hitAllowed) {
+        violations.push(
+          entry.isPrevious
+            ? `重命名源路径超出允许改动路径：${displayPath}`
+            : `超出允许改动路径：${displayPath}`,
+        );
+        outOfScope = true;
+      }
+    }
+    if (outOfScope) {
       continue;
     }
 
@@ -223,22 +348,26 @@ export function validatePrDiff(prFiles, contract, issueNumber = null) {
         continue;
       }
       if (status !== 'added') {
-        violations.push(`本单 UI 验收脚本仅允许新增，当前状态为 ${status}：${filename}`);
+        violations.push(`本单 UI 验收脚本仅允许新增，当前状态为 ${status}：${displayPath}`);
         continue;
       }
     }
 
-    const isTestFile =
-      filename.startsWith('tests/') ||
-      filename.startsWith('test/') ||
-      /_test\.dart$/.test(filename) ||
-      /\.(test|spec)\.(ts|tsx|js|mjs|cjs)$/.test(filename);
-    if (isTestFile && status !== 'added') {
+    if (previousFilename && isTestFilePath(previousFilename)) {
+      const isPrevExempt = contract.allowedExistingTests.some((rule) =>
+        matchPathRule(previousFilename, rule),
+      );
+      if (!isPrevExempt) {
+        violations.push(`未豁免的既有测试禁止重命名/移除 (${status})：${displayPath}`);
+      }
+    }
+
+    if (isTestFilePath(filename) && status !== 'added') {
       const isExempt = contract.allowedExistingTests.some((rule) =>
         matchPathRule(filename, rule),
       );
       if (!isExempt) {
-        violations.push(`未豁免的既有测试禁止修改/删除 (${status})：${filename}`);
+        violations.push(`未豁免的既有测试禁止修改/删除 (${status})：${displayPath}`);
       }
     }
   }
@@ -338,17 +467,49 @@ export function evaluateAcceptance({
   candidateFiles = [],
   candidateHygienePassed = false,
   mergeConflict = false,
+  expectedHeadSha = '',
+  testedHeadSha = '',
+  livePrHeadSha = '',
+  treeTruncated = false,
 }) {
   const reasons = [...contract.errors];
   const diffCheck = validatePrDiff(prFiles, contract, issueNumber);
   if (!diffCheck.passed) {
     reasons.push(...diffCheck.violations);
   }
+  if (treeTruncated) {
+    reasons.push('Git Tree 响应被截断，无法完整核验文件模式（符号链接/子模块防护）');
+  }
   if (mergeConflict) {
     reasons.push('候选分支与最新 main 存在合并冲突，需返工解决冲突');
   }
   if (!candidateHygienePassed) {
     reasons.push('候选代码未通过静态检查、死代码扫描、单元测试或构建门禁');
+  }
+
+  const normExpectedHeadSha = String(expectedHeadSha || '').trim().toLowerCase();
+  const normTestedHeadSha = String(testedHeadSha || '').trim().toLowerCase();
+  const normLivePrHeadSha = String(livePrHeadSha || '').trim().toLowerCase();
+
+  let headShaConsistent = true;
+  if (normExpectedHeadSha) {
+    if (normLivePrHeadSha && normLivePrHeadSha !== normExpectedHeadSha) {
+      headShaConsistent = false;
+      reasons.push(
+        `待签发 PR Head SHA 已漂移：本次验收为 ${normExpectedHeadSha.slice(0, 12)}，PR 当前最新为 ${normLivePrHeadSha.slice(0, 12)}`,
+      );
+    }
+    if (!mergeConflict) {
+      if (!normTestedHeadSha) {
+        headShaConsistent = false;
+        reasons.push('缺少候选构建实际测试的 PR Head SHA 记录，无法核对合并提交一致性');
+      } else if (normTestedHeadSha !== normExpectedHeadSha) {
+        headShaConsistent = false;
+        reasons.push(
+          `实际测试的候选合并提交 Head SHA (${normTestedHeadSha.slice(0, 12)}) 与待签发 PR Head SHA (${normExpectedHeadSha.slice(0, 12)}) 不一致`,
+        );
+      }
+    }
   }
 
   const baseParsed = extractPlaywrightResults(baselinePlaywrightJson, issueNumber);
@@ -460,8 +621,9 @@ export function evaluateAcceptance({
 
   const checks = {
     contractValid: contract.errors.length === 0,
-    scopeClean: diffCheck.passed,
+    scopeClean: diffCheck.passed && !treeTruncated,
     hygieneClean: candidateHygienePassed && !mergeConflict,
+    headShaConsistent,
     baselineValid,
     candidatePassed,
     evidenceComplete,
