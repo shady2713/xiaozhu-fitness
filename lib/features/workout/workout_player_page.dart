@@ -32,6 +32,7 @@ class WorkoutPlayerPage extends StatefulWidget {
 
 class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
   late final WorkoutSessionController _workoutController;
+  bool _exitSheetOpen = false;
 
   @override
   void initState() {
@@ -49,52 +50,82 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
     super.dispose();
   }
 
-  Future<void> _handleExit() async {
+  void _handleExit() {
+    unawaited(Navigator.of(context).maybePop());
+  }
+
+  Future<void> _showExitConfirmSheet() async {
     if (_workoutController.isFinished ||
         !_workoutController.hasAnyCompletedSet) {
-      Navigator.of(context).pop();
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
       return;
     }
-    final bool? shouldLeave = await showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      builder: (BuildContext sheetContext) {
-        final ThemeData theme = Theme.of(sheetContext);
-        final ColorScheme colors = theme.colorScheme;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(
-            XzSpacing.sp5,
-            XzSpacing.sp4,
-            XzSpacing.sp5,
-            XzSpacing.sp5,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text('先退出本次跟练？', style: theme.textTheme.titleLarge),
-              const SizedBox(height: XzSpacing.sp2),
-              Text(
-                '当前已打勾 ${_workoutController.totalCompletedSets} 组。你可以直接点右上角「完成」保存记录，或放弃本次记录返回今日。',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+    if (_exitSheetOpen) {
+      return;
+    }
+    _exitSheetOpen = true;
+    bool? shouldLeave;
+    try {
+      shouldLeave = await showModalBottomSheet<bool>(
+        context: context,
+        useSafeArea: true,
+        builder: (BuildContext sheetContext) {
+          final ThemeData theme = Theme.of(sheetContext);
+          final ColorScheme colors = theme.colorScheme;
+          return Semantics(
+            identifier: 'workout-exit-confirm-sheet',
+            container: true,
+            explicitChildNodes: true,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                XzSpacing.sp5,
+                XzSpacing.sp4,
+                XzSpacing.sp5,
+                XzSpacing.sp5,
               ),
-              const SizedBox(height: XzSpacing.sp4),
-              FilledButton(
-                onPressed: () => Navigator.of(sheetContext).pop(false),
-                child: const Text('继续跟练'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text('先退出本次跟练？', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: XzSpacing.sp2),
+                  Text(
+                    '当前已打勾 ${_workoutController.totalCompletedSets} 组。你可以直接点右上角「完成」保存记录，或放弃本次记录返回今日。',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: XzSpacing.sp4),
+                  Semantics(
+                    identifier: 'workout-exit-continue-button',
+                    button: true,
+                    container: true,
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(false),
+                      child: const Text('继续跟练'),
+                    ),
+                  ),
+                  const SizedBox(height: XzSpacing.sp2),
+                  Semantics(
+                    identifier: 'workout-exit-discard-button',
+                    button: true,
+                    container: true,
+                    child: FilledButton.tonal(
+                      onPressed: () => Navigator.of(sheetContext).pop(true),
+                      child: const Text('放弃记录并返回今日'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: XzSpacing.sp2),
-              FilledButton.tonal(
-                onPressed: () => Navigator.of(sheetContext).pop(true),
-                child: const Text('放弃记录并返回今日'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+            ),
+          );
+        },
+      );
+    } finally {
+      _exitSheetOpen = false;
+    }
     if (shouldLeave == true && mounted) {
       Navigator.of(context).pop();
     }
@@ -116,27 +147,42 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _workoutController,
+      listenable: Listenable.merge(<Listenable>[
+        _workoutController,
+        widget.shellController,
+      ]),
       builder: (BuildContext context, Widget? child) {
-        return Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 430),
-                child: _workoutController.isFinished
-                    ? _WorkoutSummaryView(
-                        shellController: widget.shellController,
-                        workoutController: _workoutController,
-                        onDone: () => Navigator.of(context).pop(),
-                        onReviewWithCoach: _openCoachReview,
-                      )
-                    : _ActiveWorkoutView(
-                        shellController: widget.shellController,
-                        workoutController: _workoutController,
-                        onExit: _handleExit,
-                      ),
+        final bool hasProgress =
+            !_workoutController.isFinished &&
+            _workoutController.hasAnyCompletedSet;
+        return PopScope<Object?>(
+          canPop: !hasProgress,
+          onPopInvokedWithResult: (bool didPop, Object? result) {
+            if (didPop) {
+              return;
+            }
+            unawaited(_showExitConfirmSheet());
+          },
+          child: Scaffold(
+            body: SafeArea(
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 430),
+                  child: _workoutController.isFinished
+                      ? _WorkoutSummaryView(
+                          shellController: widget.shellController,
+                          workoutController: _workoutController,
+                          onDone: () => Navigator.of(context).pop(),
+                          onReviewWithCoach: _openCoachReview,
+                        )
+                      : _ActiveWorkoutView(
+                          shellController: widget.shellController,
+                          workoutController: _workoutController,
+                          onExit: _handleExit,
+                        ),
+                ),
               ),
             ),
           ),
@@ -334,6 +380,7 @@ class _ActiveWorkoutView extends StatelessWidget {
                         Semantics(
                           identifier: 'workout-notice',
                           container: true,
+                          explicitChildNodes: true,
                           child: Container(
                             margin: const EdgeInsets.only(
                               bottom: XzSpacing.sp3,
@@ -363,6 +410,42 @@ class _ActiveWorkoutView extends StatelessWidget {
                                     ),
                                   ),
                                 ),
+                                if (workoutController.lastRestCueStatus !=
+                                    RestCueStatus.none) ...<Widget>[
+                                  const SizedBox(width: XzSpacing.sp2),
+                                  Semantics(
+                                    identifier:
+                                        workoutController.lastRestCueStatus ==
+                                            RestCueStatus.alerted
+                                        ? 'workout-rest-cue-alerted'
+                                        : 'workout-rest-cue-muted',
+                                    container: true,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: colors.onInverseSurface
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        workoutController.lastRestCueStatus ==
+                                                RestCueStatus.alerted
+                                            ? '已提醒'
+                                            : '已静音',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: colors.onInverseSurface,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -580,7 +663,7 @@ class _ActiveWorkoutView extends StatelessWidget {
                       for (int i = 0; i < item.sets.length; i += 1)
                         _WorkoutSetRowTile(
                           key: ValueKey<String>(
-                            '${item.exerciseId}-set-$i-${item.sets[i].weightKg}-${item.sets[i].reps}',
+                            '${workoutController.currentIndex}-${item.exerciseId}-set-${i + 1}',
                           ),
                           index: i,
                           row: item.sets[i],
@@ -690,6 +773,7 @@ class _ActiveWorkoutView extends StatelessWidget {
               child: _RestCountdownBar(
                 remainingSeconds: workoutController.restRemainingSeconds,
                 progress: workoutController.restProgress,
+                restSoundEnabled: workoutController.restSoundEnabled,
                 onMinus15: () => workoutController.shiftRest(-15),
                 onPlus15: () => workoutController.shiftRest(15),
                 onSkip: workoutController.skipRest,
@@ -740,20 +824,103 @@ class _WorkoutSetRowTile extends StatefulWidget {
 class _WorkoutSetRowTileState extends State<_WorkoutSetRowTile> {
   late final TextEditingController _weightController;
   late final TextEditingController _repsController;
+  late final FocusNode _weightFocusNode;
+  late final FocusNode _repsFocusNode;
+
+  static String _formatWeight(double weightKg) {
+    return weightKg == weightKg.roundToDouble()
+        ? weightKg.toStringAsFixed(0)
+        : weightKg.toStringAsFixed(1);
+  }
 
   @override
   void initState() {
     super.initState();
     _weightController = TextEditingController(
-      text: widget.row.weightKg == widget.row.weightKg.roundToDouble()
-          ? widget.row.weightKg.toStringAsFixed(0)
-          : widget.row.weightKg.toStringAsFixed(1),
+      text: _formatWeight(widget.row.weightKg),
     );
     _repsController = TextEditingController(text: '${widget.row.reps}');
+    _weightFocusNode = FocusNode()..addListener(_handleWeightFocusChange);
+    _repsFocusNode = FocusNode()..addListener(_handleRepsFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _WorkoutSetRowTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_weightFocusNode.hasFocus) {
+      final String formattedWeight = _formatWeight(widget.row.weightKg);
+      if (_weightController.text != formattedWeight) {
+        _weightController.value = TextEditingValue(
+          text: formattedWeight,
+          selection: TextSelection.collapsed(offset: formattedWeight.length),
+        );
+      }
+    }
+    if (!_repsFocusNode.hasFocus) {
+      final String formattedReps = '${widget.row.reps}';
+      if (_repsController.text != formattedReps) {
+        _repsController.value = TextEditingValue(
+          text: formattedReps,
+          selection: TextSelection.collapsed(offset: formattedReps.length),
+        );
+      }
+    }
+  }
+
+  void _handleWeightFocusChange() {
+    if (_weightFocusNode.hasFocus) {
+      return;
+    }
+    final double? parsed = double.tryParse(_weightController.text.trim());
+    if (parsed != null && parsed.isFinite) {
+      final double clamped = parsed.clamp(0, 300).toDouble();
+      widget.onWeightChanged(clamped);
+      final String normalized = _formatWeight(clamped);
+      if (_weightController.text != normalized) {
+        _weightController.value = TextEditingValue(
+          text: normalized,
+          selection: TextSelection.collapsed(offset: normalized.length),
+        );
+      }
+    } else {
+      final String fallback = _formatWeight(widget.row.weightKg);
+      _weightController.value = TextEditingValue(
+        text: fallback,
+        selection: TextSelection.collapsed(offset: fallback.length),
+      );
+    }
+  }
+
+  void _handleRepsFocusChange() {
+    if (_repsFocusNode.hasFocus) {
+      return;
+    }
+    final int? parsed = int.tryParse(_repsController.text.trim());
+    if (parsed != null && parsed > 0) {
+      final int clamped = parsed.clamp(1, 300);
+      widget.onRepsChanged(clamped);
+      final String normalized = '$clamped';
+      if (_repsController.text != normalized) {
+        _repsController.value = TextEditingValue(
+          text: normalized,
+          selection: TextSelection.collapsed(offset: normalized.length),
+        );
+      }
+    } else {
+      final String fallback = '${widget.row.reps}';
+      _repsController.value = TextEditingValue(
+        text: fallback,
+        selection: TextSelection.collapsed(offset: fallback.length),
+      );
+    }
   }
 
   @override
   void dispose() {
+    _weightFocusNode.removeListener(_handleWeightFocusChange);
+    _repsFocusNode.removeListener(_handleRepsFocusChange);
+    _weightFocusNode.dispose();
+    _repsFocusNode.dispose();
     _weightController.dispose();
     _repsController.dispose();
     super.dispose();
@@ -766,7 +933,7 @@ class _WorkoutSetRowTileState extends State<_WorkoutSetRowTile> {
     final XzColors xzColors = context.xzColors;
     final bool done = widget.row.done;
     final String prevLabel = widget.prevWeightKg > 0
-        ? '${widget.prevWeightKg.toStringAsFixed(widget.prevWeightKg == widget.prevWeightKg.roundToDouble() ? 0 : 1)}kg×${widget.prevReps}'
+        ? '${_formatWeight(widget.prevWeightKg)}kg×${widget.prevReps}'
         : '${widget.prevReps}${widget.unit}';
 
     return Semantics(
@@ -813,32 +980,41 @@ class _WorkoutSetRowTileState extends State<_WorkoutSetRowTile> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: widget.usesWeight
-                        ? TextField(
-                            controller: _weightController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            inputFormatters: <TextInputFormatter>[
-                              FilteringTextInputFormatter.allow(
-                                RegExp(r'[0-9.]'),
+                        ? Semantics(
+                            identifier: 'workout-set-weight-${widget.index}',
+                            textField: true,
+                            container: true,
+                            child: TextField(
+                              controller: _weightController,
+                              focusNode: _weightFocusNode,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              inputFormatters: <TextInputFormatter>[
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'[0-9.]'),
+                                ),
+                              ],
+                              textAlign: TextAlign.center,
+                              style: xzTabular(theme.textTheme.titleMedium)
+                                  .copyWith(fontSize: 16),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 10,
+                                ),
                               ),
-                            ],
-                            textAlign: TextAlign.center,
-                            style: xzTabular(theme.textTheme.titleMedium)
-                                .copyWith(fontSize: 16),
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 10,
-                              ),
+                              onChanged: (String value) {
+                                final double? parsed = double.tryParse(
+                                  value.trim(),
+                                );
+                                if (parsed != null && parsed.isFinite) {
+                                  widget.onWeightChanged(parsed);
+                                }
+                              },
                             ),
-                            onChanged: (String value) {
-                              final double? parsed = double.tryParse(value);
-                              if (parsed != null) {
-                                widget.onWeightChanged(parsed);
-                              }
-                            },
                           )
                         : Container(
                             height: 40,
@@ -860,28 +1036,34 @@ class _WorkoutSetRowTileState extends State<_WorkoutSetRowTile> {
                   flex: 3,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: TextField(
-                      controller: _repsController,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: <TextInputFormatter>[
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
-                      textAlign: TextAlign.center,
-                      style: xzTabular(theme.textTheme.titleMedium)
-                          .copyWith(fontSize: 16),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 10,
+                    child: Semantics(
+                      identifier: 'workout-set-reps-${widget.index}',
+                      textField: true,
+                      container: true,
+                      child: TextField(
+                        controller: _repsController,
+                        focusNode: _repsFocusNode,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: <TextInputFormatter>[
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        textAlign: TextAlign.center,
+                        style: xzTabular(theme.textTheme.titleMedium)
+                            .copyWith(fontSize: 16),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
                         ),
+                        onChanged: (String value) {
+                          final int? parsed = int.tryParse(value.trim());
+                          if (parsed != null && parsed > 0) {
+                            widget.onRepsChanged(parsed);
+                          }
+                        },
                       ),
-                      onChanged: (String value) {
-                        final int? parsed = int.tryParse(value);
-                        if (parsed != null) {
-                          widget.onRepsChanged(parsed);
-                        }
-                      },
                     ),
                   ),
                 ),
@@ -961,6 +1143,7 @@ class _RestCountdownBar extends StatelessWidget {
   const _RestCountdownBar({
     required this.remainingSeconds,
     required this.progress,
+    required this.restSoundEnabled,
     required this.onMinus15,
     required this.onPlus15,
     required this.onSkip,
@@ -968,6 +1151,7 @@ class _RestCountdownBar extends StatelessWidget {
 
   final int remainingSeconds;
   final double progress;
+  final bool restSoundEnabled;
   final VoidCallback onMinus15;
   final VoidCallback onPlus15;
   final VoidCallback onSkip;
@@ -999,31 +1183,65 @@ class _RestCountdownBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Text(
+                  '组间休息，喘口气',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: xzColors.onRestBar.withValues(alpha: 0.78),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'workout-rest-sound-status',
+                  container: true,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          restSoundEnabled
+                              ? Icons.notifications_active_outlined
+                              : Icons.notifications_off_outlined,
+                          size: 13,
+                          color: xzColors.onRestBar,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          restSoundEnabled ? '提示音已开' : '已静音',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: xzColors.onRestBar,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
               children: <Widget>[
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '组间休息，喘口气',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: xzColors.onRestBar.withValues(alpha: 0.78),
-                        ),
+                  child: Semantics(
+                    identifier: 'workout-rest-time',
+                    container: true,
+                    child: Text(
+                      formatMmSs(remainingSeconds),
+                      style: xzTabular(theme.textTheme.displaySmall).copyWith(
+                        color: xzColors.onRestBar,
+                        fontSize: 32,
+                        height: 38 / 32,
                       ),
-                      Semantics(
-                        identifier: 'workout-rest-time',
-                        container: true,
-                        child: Text(
-                          formatMmSs(remainingSeconds),
-                          style: xzTabular(theme.textTheme.displaySmall)
-                              .copyWith(
-                                color: xzColors.onRestBar,
-                                fontSize: 32,
-                                height: 38 / 32,
-                              ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 Semantics(
