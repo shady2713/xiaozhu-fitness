@@ -72,7 +72,7 @@ void main() {
   });
 
   testWidgets(
-    'TodayPage supports selecting another training day, moving to today, postponing to tomorrow, and AI adjust',
+    'TodayWorkoutTab supports selecting another training day, moving to today, postponing to tomorrow, and AI adjust',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
