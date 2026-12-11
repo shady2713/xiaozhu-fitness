@@ -91,11 +91,13 @@ class ValidatedDraftResult {
     required this.draft,
     required this.replacedCount,
     required this.usedLocalFallback,
+    this.truncatedCount = 0,
   });
 
   final PlanDraft draft;
   final int replacedCount;
   final bool usedLocalFallback;
+  final int truncatedCount;
 }
 
 class _PlanSlotTemplate {
@@ -111,6 +113,8 @@ class _PlanSlotTemplate {
 }
 
 abstract final class CoachPlanEngine {
+  static const int maxExercisesPerDay = 6;
+
   static const List<_PlanSlotTemplate> _defaultTemplates = <_PlanSlotTemplate>[
     _PlanSlotTemplate(
       dayIndex: 2,
@@ -362,6 +366,7 @@ abstract final class CoachPlanEngine {
         : profile.intensity.sets.clamp(2, 4);
 
     int replacedCount = 0;
+    int truncatedCount = 0;
     final Set<int> seenDayIndices = <int>{};
     final List<DraftDayPlan> validatedDays = <DraftDayPlan>[];
 
@@ -404,6 +409,11 @@ abstract final class CoachPlanEngine {
           }
         }
         if (rawId == null || rawId.isEmpty) {
+          continue;
+        }
+
+        if (safeSlots.length >= maxExercisesPerDay) {
+          truncatedCount += 1;
           continue;
         }
 
@@ -464,6 +474,7 @@ abstract final class CoachPlanEngine {
         ),
         replacedCount: replacedCount,
         usedLocalFallback: true,
+        truncatedCount: truncatedCount,
       );
     }
 
@@ -471,9 +482,16 @@ abstract final class CoachPlanEngine {
       (DraftDayPlan a, DraftDayPlan b) => a.dayIndex.compareTo(b.dayIndex),
     );
 
-    final String? sanitizedNote = replacedCount > 0
-        ? '防幻觉与护关节校验已自动替换 $replacedCount 个不合规动作'
-        : null;
+    final List<String> notes = <String>[];
+    if (replacedCount > 0) {
+      notes.add('防幻觉与护关节校验已自动替换 $replacedCount 个不合规动作');
+    }
+    if (truncatedCount > 0) {
+      notes.add(
+        '已按单次轻训练上限（每日最多 $maxExercisesPerDay 个动作）精简超出动作 $truncatedCount 个',
+      );
+    }
+    final String? sanitizedNote = notes.isEmpty ? null : notes.join('；');
 
     return ValidatedDraftResult(
       draft: PlanDraft(
@@ -484,6 +502,7 @@ abstract final class CoachPlanEngine {
       ),
       replacedCount: replacedCount,
       usedLocalFallback: false,
+      truncatedCount: truncatedCount,
     );
   }
 
@@ -496,6 +515,9 @@ abstract final class CoachPlanEngine {
     for (final DraftDayPlan day in draft.days) {
       final List<String> verifiedIds = <String>[];
       for (final DraftExerciseSlot slot in day.exercises) {
+        if (verifiedIds.length >= maxExercisesPerDay) {
+          break;
+        }
         final ExerciseEntry? entry = ExerciseCatalog.byId(slot.exerciseId);
         if (entry != null &&
             entry.conflictingLimitations(profile.limitations).isEmpty) {

@@ -147,6 +147,8 @@ class _CoachPageState extends State<CoachPage> {
         final List<CoachMessage> messages = widget.coachController.messages;
         final String? notice = widget.coachController.statusNotice;
 
+        final bool hasWorkoutLogs =
+            widget.shellController.workoutLogs.isNotEmpty;
         final List<_QuickPromptChipData> quickPrompts = exerciseCtx != null
             ? const <_QuickPromptChipData>[
                 _QuickPromptChipData(
@@ -162,20 +164,28 @@ class _CoachPageState extends State<CoachPage> {
                   label: '有没有替代动作',
                 ),
               ]
-            : const <_QuickPromptChipData>[
-                _QuickPromptChipData(
+            : <_QuickPromptChipData>[
+                const _QuickPromptChipData(
                   semanticsId: 'coach-quick-plan',
                   label: '排一版本周计划',
                 ),
-                _QuickPromptChipData(
+                const _QuickPromptChipData(
                   semanticsId: 'coach-quick-protein',
                   label: '练后怎么补蛋白',
                 ),
-                _QuickPromptChipData(
+                const _QuickPromptChipData(
                   semanticsId: 'coach-quick-stock',
                   label: '帮我看看股票',
                 ),
+                if (hasWorkoutLogs)
+                  const _QuickPromptChipData(
+                    semanticsId: 'coach-quick-review',
+                    label: '复盘刚才的训练',
+                  ),
               ];
+
+        final bool isRemoteReady =
+            widget.shellController.byokConfig.isReadyForRemote;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -227,11 +237,7 @@ class _CoachPageState extends State<CoachPage> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color:
-                                  widget
-                                      .shellController
-                                      .byokConfig
-                                      .isReadyForRemote
+                              color: isRemoteReady
                                   ? xzColors.primarySoft
                                   : colors.surfaceContainerHigh,
                               borderRadius: BorderRadius.circular(999),
@@ -240,18 +246,11 @@ class _CoachPageState extends State<CoachPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
                                 Icon(
-                                  widget
-                                          .shellController
-                                          .byokConfig
-                                          .isReadyForRemote
+                                  isRemoteReady
                                       ? Icons.vpn_key_outlined
                                       : Icons.menu_book_outlined,
                                   size: 14,
-                                  color:
-                                      widget
-                                          .shellController
-                                          .byokConfig
-                                          .isReadyForRemote
+                                  color: isRemoteReady
                                       ? xzColors.onPrimarySoft
                                       : colors.onSurfaceVariant,
                                 ),
@@ -262,11 +261,7 @@ class _CoachPageState extends State<CoachPage> {
                                       .byokConfig
                                       .modeBadgeLabel,
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    color:
-                                        widget
-                                            .shellController
-                                            .byokConfig
-                                            .isReadyForRemote
+                                    color: isRemoteReady
                                         ? xzColors.onPrimarySoft
                                         : colors.onSurfaceVariant,
                                     fontWeight: FontWeight.w700,
@@ -323,6 +318,40 @@ class _CoachPageState extends State<CoachPage> {
                           ],
                         ),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Semantics(
+                    identifier: 'coach-privacy-boundary-hint',
+                    container: true,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          isRemoteReady
+                              ? Icons.cloud_done_outlined
+                              : Icons.lock_outline_rounded,
+                          size: 13,
+                          color: isRemoteReady
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            isRemoteReady
+                                ? '远端 BYOK 已开启：提问将携带同步档案与最近训练摘要（仅直连 HTTPS 接口）'
+                                : '当前为本地兜底：档案与训练记录仅留本机，零外部请求；点右上角可配置或清除 BYOK',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              color: isRemoteReady
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],

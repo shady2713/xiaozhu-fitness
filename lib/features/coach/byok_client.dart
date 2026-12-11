@@ -13,12 +13,14 @@ enum ByokProvider {
     id: 'openai',
     label: 'OpenAI 兼容',
     defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
     modelHint: '例如 gpt-4o-mini / deepseek-chat',
   ),
   gemini(
     id: 'gemini',
     label: 'Gemini 原生',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-2.5-flash',
     modelHint: '例如 gemini-2.5-flash',
   );
 
@@ -26,18 +28,42 @@ enum ByokProvider {
     required this.id,
     required this.label,
     required this.defaultBaseUrl,
+    required this.defaultModel,
     required this.modelHint,
   });
 
   final String id;
   final String label;
   final String defaultBaseUrl;
+  final String defaultModel;
   final String modelHint;
 
   static ByokProvider fromId(String? id) {
     return ByokProvider.values.firstWhere(
       (ByokProvider item) => item.id == id,
       orElse: () => ByokProvider.openaiCompatible,
+    );
+  }
+}
+
+@immutable
+class ByokProviderProfile {
+  const ByokProviderProfile({required this.baseUrl, required this.model});
+
+  final String baseUrl;
+  final String model;
+
+  bool get hasValues => baseUrl.trim().isNotEmpty || model.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'baseUrl': baseUrl,
+    'model': model,
+  };
+
+  factory ByokProviderProfile.fromJson(Map<String, dynamic> json) {
+    return ByokProviderProfile(
+      baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
+      model: json['model'] is String ? json['model'] as String : '',
     );
   }
 }
@@ -50,6 +76,7 @@ class ByokConfig {
     required this.baseUrl,
     required this.model,
     required this.apiKey,
+    this.providerProfiles = const <String, ByokProviderProfile>{},
   });
 
   const ByokConfig.localFallback()
@@ -57,22 +84,119 @@ class ByokConfig {
       provider = ByokProvider.openaiCompatible,
       baseUrl = '',
       model = '',
-      apiKey = '';
+      apiKey = '',
+      providerProfiles = const <String, ByokProviderProfile>{};
 
   final bool enabled;
   final ByokProvider provider;
   final String baseUrl;
   final String model;
   final String apiKey;
+  final Map<String, ByokProviderProfile> providerProfiles;
+
+  static bool isAllowedEndpointUri(Uri? uri) {
+    if (uri == null || uri.host.isEmpty) {
+      return false;
+    }
+    final String scheme = uri.scheme.toLowerCase();
+    if (scheme == 'https') {
+      return true;
+    }
+    if (scheme == 'http') {
+      final String host = uri.host.toLowerCase();
+      return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    }
+    return false;
+  }
+
+  static String? validateBaseUrl(
+    String rawBaseUrl, {
+    required ByokProvider provider,
+  }) {
+    final String trimmed = rawBaseUrl.trim();
+    if (trimmed.isEmpty) {
+      if (provider == ByokProvider.gemini) {
+        return null;
+      }
+      return '请填写合法的 Base URL（须使用 https://，本地调试仅允许 localhost / 127.0.0.1 使用 http://）';
+    }
+    final Uri? uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) {
+      return '接口地址格式无效，请填写完整域名（例如 ${provider.defaultBaseUrl}）';
+    }
+    final String scheme = uri.scheme.toLowerCase();
+    if (scheme == 'http' && !isAllowedEndpointUri(uri)) {
+      return '安全限制：非本机地址禁止使用明文 http://，请改用 https://（仅 localhost / 127.0.0.1 允许 http:// 调试）';
+    }
+    if (scheme != 'https' && scheme != 'http') {
+      return '接口地址须使用 https://（仅 localhost / 127.0.0.1 允许 http:// 调试）';
+    }
+    return null;
+  }
+
+  String get effectiveBaseUrl {
+    final String trimmed = baseUrl.trim();
+    if (trimmed.isEmpty && provider == ByokProvider.gemini) {
+      return ByokProvider.gemini.defaultBaseUrl;
+    }
+    return trimmed;
+  }
 
   bool get isReadyForRemote =>
       enabled &&
       apiKey.trim().isNotEmpty &&
       model.trim().isNotEmpty &&
-      (provider == ByokProvider.gemini || baseUrl.trim().isNotEmpty);
+      validateBaseUrl(baseUrl, provider: provider) == null;
 
   String get modeBadgeLabel =>
       isReadyForRemote ? 'BYOK · ${provider.label}' : '本地兜底';
+
+  ByokProviderProfile? savedProfileFor(ByokProvider target) {
+    final ByokProviderProfile? stored = providerProfiles[target.id];
+    if (stored != null && stored.hasValues) {
+      return stored;
+    }
+    if (target == provider &&
+        (baseUrl.trim().isNotEmpty || model.trim().isNotEmpty)) {
+      return ByokProviderProfile(baseUrl: baseUrl.trim(), model: model.trim());
+    }
+    return null;
+  }
+
+  ByokProviderProfile resolvedProfileFor(ByokProvider target) {
+    final ByokProviderProfile? stored = savedProfileFor(target);
+    return ByokProviderProfile(
+      baseUrl: stored != null && stored.baseUrl.trim().isNotEmpty
+          ? stored.baseUrl.trim()
+          : target.defaultBaseUrl,
+      model: stored != null && stored.model.trim().isNotEmpty
+          ? stored.model.trim()
+          : target.defaultModel,
+    );
+  }
+
+  ByokConfig switchProvider(ByokProvider nextProvider) {
+    if (nextProvider == provider) {
+      return this;
+    }
+    final Map<String, ByokProviderProfile> updatedProfiles =
+        Map<String, ByokProviderProfile>.from(providerProfiles);
+    if (baseUrl.trim().isNotEmpty || model.trim().isNotEmpty) {
+      updatedProfiles[provider.id] = ByokProviderProfile(
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+      );
+    }
+    final ByokProviderProfile nextProfile = resolvedProfileFor(nextProvider);
+    return copyWith(
+      provider: nextProvider,
+      baseUrl: nextProfile.baseUrl,
+      model: nextProfile.model,
+      providerProfiles: Map<String, ByokProviderProfile>.unmodifiable(
+        updatedProfiles,
+      ),
+    );
+  }
 
   ByokConfig copyWith({
     bool? enabled,
@@ -80,6 +204,7 @@ class ByokConfig {
     String? baseUrl,
     String? model,
     String? apiKey,
+    Map<String, ByokProviderProfile>? providerProfiles,
   }) {
     return ByokConfig(
       enabled: enabled ?? this.enabled,
@@ -87,27 +212,74 @@ class ByokConfig {
       baseUrl: baseUrl ?? this.baseUrl,
       model: model ?? this.model,
       apiKey: apiKey ?? this.apiKey,
+      providerProfiles: providerProfiles ?? this.providerProfiles,
     );
   }
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
-    'enabled': enabled,
-    'provider': provider.id,
-    'baseUrl': baseUrl,
-    'model': model,
-    'apiKey': apiKey,
-  };
+  Map<String, dynamic> toJson() {
+    final Map<String, ByokProviderProfile> mergedProfiles =
+        Map<String, ByokProviderProfile>.from(providerProfiles);
+    if (baseUrl.trim().isNotEmpty || model.trim().isNotEmpty) {
+      mergedProfiles[provider.id] = ByokProviderProfile(
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+      );
+    }
+    return <String, dynamic>{
+      'enabled': enabled,
+      'provider': provider.id,
+      'baseUrl': baseUrl,
+      'model': model,
+      'apiKey': apiKey,
+      'providerProfiles': mergedProfiles.map(
+        (String key, ByokProviderProfile value) =>
+            MapEntry<String, dynamic>(key, value.toJson()),
+      ),
+    };
+  }
 
   factory ByokConfig.fromJson(Map<String, dynamic>? json) {
     if (json == null) {
       return const ByokConfig.localFallback();
     }
+    final Map<String, ByokProviderProfile> parsedProfiles =
+        <String, ByokProviderProfile>{};
+    final Object? rawProfiles = json['providerProfiles'];
+    if (rawProfiles is Map<String, dynamic>) {
+      rawProfiles.forEach((String key, dynamic value) {
+        if (value is Map<String, dynamic>) {
+          final ByokProviderProfile profile = ByokProviderProfile.fromJson(
+            value,
+          );
+          if (profile.hasValues) {
+            parsedProfiles[key] = profile;
+          }
+        }
+      });
+    }
+    final ByokProvider provider = ByokProvider.fromId(
+      json['provider']?.toString(),
+    );
+    final String baseUrl = json['baseUrl'] is String
+        ? json['baseUrl'] as String
+        : '';
+    final String model = json['model'] is String ? json['model'] as String : '';
+    if (!parsedProfiles.containsKey(provider.id) &&
+        (baseUrl.trim().isNotEmpty || model.trim().isNotEmpty)) {
+      parsedProfiles[provider.id] = ByokProviderProfile(
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+      );
+    }
     return ByokConfig(
       enabled: json['enabled'] is bool ? json['enabled'] as bool : false,
-      provider: ByokProvider.fromId(json['provider']?.toString()),
-      baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
-      model: json['model'] is String ? json['model'] as String : '',
+      provider: provider,
+      baseUrl: baseUrl,
+      model: model,
       apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
+      providerProfiles: Map<String, ByokProviderProfile>.unmodifiable(
+        parsedProfiles,
+      ),
     );
   }
 }
@@ -154,6 +326,7 @@ class ByokLlmClient {
     required Set<int> completedDays,
     String? recentFeeling,
     String? exerciseContextNote,
+    String? latestWorkoutSummary,
   }) async {
     if (!config.isReadyForRemote) {
       return null;
@@ -167,12 +340,21 @@ class ByokLlmClient {
           ? CoachPlanEngine.buildWhitelistSpecs(profile)
           : const <String>[],
       recentFeeling: recentFeeling,
+      latestWorkoutSummary: latestWorkoutSummary,
     );
 
-    final String userPrompt =
-        exerciseContextNote != null && exerciseContextNote.isNotEmpty
-        ? '【当前关注的动作】$exerciseContextNote\n用户提问：$query'
-        : query;
+    final List<String> userPromptParts = <String>[];
+    if (exerciseContextNote != null && exerciseContextNote.isNotEmpty) {
+      userPromptParts.add('【当前关注的动作】$exerciseContextNote');
+    }
+    if (latestWorkoutSummary != null &&
+        latestWorkoutSummary.trim().isNotEmpty &&
+        CoachGuardrail.isWorkoutReviewQuery(query)) {
+      userPromptParts.add('【待复盘的最近一次训练】${latestWorkoutSummary.trim()}');
+    }
+    final String userPrompt = userPromptParts.isEmpty
+        ? query
+        : '${userPromptParts.join('\n')}\n用户提问：$query';
 
     try {
       final String? rawText = config.provider == ByokProvider.gemini
@@ -307,14 +489,13 @@ class ByokLlmClient {
         : config.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final String model = Uri.encodeComponent(config.model.trim());
     final Uri? endpoint = Uri.tryParse('$base/models/$model:generateContent');
-    if (endpoint == null ||
-        (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
+    if (!ByokConfig.isAllowedEndpointUri(endpoint)) {
       return null;
     }
 
     final http.Response response = await _client
         .post(
-          endpoint,
+          endpoint!,
           headers: <String, String>{
             'Content-Type': 'application/json',
             'x-goog-api-key': config.apiKey.trim(),
@@ -382,7 +563,7 @@ class ByokLlmClient {
         ? trimmed
         : '$trimmed/chat/completions';
     final Uri? uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+    if (!ByokConfig.isAllowedEndpointUri(uri)) {
       return null;
     }
     return uri;

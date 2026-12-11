@@ -771,7 +771,25 @@ class ShellController extends ChangeNotifier {
   }
 
   void saveByokConfig(ByokConfig config) {
-    _byokConfig = config;
+    final Map<String, ByokProviderProfile> mergedProfiles =
+        Map<String, ByokProviderProfile>.from(_byokConfig.providerProfiles)
+          ..addAll(config.providerProfiles);
+    final String effectiveBase = config.effectiveBaseUrl;
+    final String trimmedModel = config.model.trim();
+    if (effectiveBase.isNotEmpty || trimmedModel.isNotEmpty) {
+      mergedProfiles[config.provider.id] = ByokProviderProfile(
+        baseUrl: effectiveBase,
+        model: trimmedModel,
+      );
+    }
+    _byokConfig = config.copyWith(
+      baseUrl: config.baseUrl.trim(),
+      model: trimmedModel,
+      apiKey: config.apiKey.trim(),
+      providerProfiles: Map<String, ByokProviderProfile>.unmodifiable(
+        mergedProfiles,
+      ),
+    );
     _persistByokConfig();
     notifyListeners();
   }
@@ -779,6 +797,12 @@ class ShellController extends ChangeNotifier {
   void disableByok() {
     _byokConfig = _byokConfig.copyWith(enabled: false);
     _persistByokConfig();
+    notifyListeners();
+  }
+
+  void clearByokCredentials() {
+    _byokConfig = const ByokConfig.localFallback();
+    _trackBackgroundWrite(_storage.remove(_byokKey(_fixture.id)));
     notifyListeners();
   }
 
