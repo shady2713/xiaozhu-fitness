@@ -381,6 +381,8 @@ abstract final class CoachGuardrail {
     r'蛋白|饮食|营养|吃(?!力)|喝|碳水|热量|卡路里|补剂|主食',
   );
 
+  static final RegExp _workoutReviewPattern = RegExp(r'复盘|刚才的训练|本次训练');
+
   static final RegExp _fitnessDomainPattern = RegExp(
     r'健身|训练|运动|锻炼|热身|拉伸|放松|动作|肌群|肌肉|增肌|减脂|塑形|力量|有氧|核心|胸|背|肩|臂|臀|腿|深蹲|卧推|划船|臀桥|硬拉|平板|俯卧撑|引体|哑铃|弹力带|杠铃|器械|徒手|组数|次数|重量|休息|组间|体感|酸痛|恢复|睡眠|熬夜|经期|生理期|膝|腰|下背|颈|腕|关节|蛋白|碳水|喝水|补水|热量|饮食|营养|体重|bmi|计划|课表|排课|调课|替换|替代|标准|姿势|发力|呼吸|适合|这个|它',
     caseSensitive: false,
@@ -392,6 +394,9 @@ abstract final class CoachGuardrail {
   }
 
   static bool isFoodQuery(String query) => _foodIntentPattern.hasMatch(query);
+
+  static bool isWorkoutReviewQuery(String query) =>
+      _workoutReviewPattern.hasMatch(query);
 
   static GuardrailResult evaluate(
     String rawQuery, {
@@ -456,6 +461,7 @@ abstract final class CoachGuardrail {
     required bool requirePlanJson,
     List<String> allowedExerciseSpecs = const <String>[],
     String? recentFeeling,
+    String? latestWorkoutSummary,
   }) {
     final StringBuffer buffer = StringBuffer()
       ..writeln('你是「小主轻健身」专属 AI 私教，语气温暖、克制、科学、简明。')
@@ -471,6 +477,13 @@ abstract final class CoachGuardrail {
 
     if (recentFeeling != null && recentFeeling.isNotEmpty) {
       buffer.writeln('- 近期体感：$recentFeeling');
+    }
+
+    if (latestWorkoutSummary != null &&
+        latestWorkoutSummary.trim().isNotEmpty) {
+      buffer
+        ..writeln('【最近一次训练记录】')
+        ..writeln('- ${latestWorkoutSummary.trim()}');
     }
 
     if (ragHits.isNotEmpty) {
@@ -489,10 +502,11 @@ abstract final class CoachGuardrail {
         ..writeln(
           '{"reply":"简短中文说明","sets":3,"days":[{"dayIndex":2,"title":"课程名","exercises":[{"id":"动作ID","reps":12}]}]}',
         )
+        ..writeln('每个训练日安排 3–6 个动作（单日最多 6 个），保持单次轻训练合理时长。')
         ..writeln('所有 exercises.id 必须严格从以下合规内置动作白名单中选取，禁止编造任何未列出的 ID：')
         ..writeln(allowedExerciseSpecs.join('；'));
     } else {
-      buffer.writeln('请用简洁中文分点作答（120–240 字内），结合用户体重/器材/护关节信息给出可执行建议。');
+      buffer.writeln('请用简洁中文分点作答（120–240 字内），结合用户体重/器材/护关节与近期训练记录给出可执行建议。');
     }
 
     return buffer.toString();

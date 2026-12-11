@@ -29,17 +29,25 @@ class _ByokConfigSheet extends StatefulWidget {
 
 class _ByokConfigSheetState extends State<_ByokConfigSheet> {
   late ByokProvider _provider;
+  late Map<ByokProvider, ByokProviderProfile> _draftProfiles;
   late final TextEditingController _baseUrlController;
   late final TextEditingController _modelController;
   late final TextEditingController _apiKeyController;
   bool _obscureKey = true;
+  int _formResetTick = 0;
   String? _errorText;
+  String? _feedbackText;
 
   @override
   void initState() {
     super.initState();
     final ByokConfig current = widget.controller.byokConfig;
     _provider = current.provider;
+    _draftProfiles = <ByokProvider, ByokProviderProfile>{
+      for (final ByokProvider item in ByokProvider.values)
+        if (current.savedProfileFor(item) != null)
+          item: current.savedProfileFor(item)!,
+    };
     _baseUrlController = TextEditingController(text: current.baseUrl);
     _modelController = TextEditingController(text: current.model);
     _apiKeyController = TextEditingController(text: current.apiKey);
@@ -53,11 +61,36 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
     super.dispose();
   }
 
-  bool _isValidHttpUrl(String value) {
-    final Uri? uri = Uri.tryParse(value);
-    return uri != null &&
-        (uri.scheme == 'https' || uri.scheme == 'http') &&
-        uri.host.isNotEmpty;
+  void _handleSwitchProvider(ByokProvider nextProvider) {
+    if (_provider == nextProvider) {
+      return;
+    }
+    final String currentBaseUrl = _baseUrlController.text.trim();
+    final String currentModel = _modelController.text.trim();
+    if (currentBaseUrl.isNotEmpty || currentModel.isNotEmpty) {
+      _draftProfiles[_provider] = ByokProviderProfile(
+        baseUrl: currentBaseUrl,
+        model: currentModel,
+      );
+    }
+
+    final ByokProviderProfile? targetSaved = _draftProfiles[nextProvider];
+    final String nextBaseUrl =
+        targetSaved != null && targetSaved.baseUrl.trim().isNotEmpty
+        ? targetSaved.baseUrl.trim()
+        : nextProvider.defaultBaseUrl;
+    final String nextModel =
+        targetSaved != null && targetSaved.model.trim().isNotEmpty
+        ? targetSaved.model.trim()
+        : nextProvider.defaultModel;
+
+    setState(() {
+      _provider = nextProvider;
+      _baseUrlController.text = nextBaseUrl;
+      _modelController.text = nextModel;
+      _errorText = null;
+      _feedbackText = null;
+    });
   }
 
   void _handleSave() {
@@ -65,16 +98,14 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
     final String model = _modelController.text.trim();
     final String apiKey = _apiKeyController.text.trim();
 
-    if (_provider == ByokProvider.openaiCompatible) {
-      if (baseUrl.isEmpty || !_isValidHttpUrl(baseUrl)) {
-        setState(() {
-          _errorText = '请填写合法的 Base URL（以 http:// 或 https:// 开头）';
-        });
-        return;
-      }
-    } else if (baseUrl.isNotEmpty && !_isValidHttpUrl(baseUrl)) {
+    final String? urlError = ByokConfig.validateBaseUrl(
+      baseUrl,
+      provider: _provider,
+    );
+    if (urlError != null) {
       setState(() {
-        _errorText = '自定义 Gemini 接口地址需以 http:// 或 https:// 开头';
+        _errorText = urlError;
+        _feedbackText = null;
       });
       return;
     }
@@ -82,6 +113,7 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
     if (model.isEmpty) {
       setState(() {
         _errorText = '请填写模型名称';
+        _feedbackText = null;
       });
       return;
     }
@@ -89,9 +121,23 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
     if (apiKey.isEmpty) {
       setState(() {
         _errorText = '请填写 API Key，或直接点击「切回本地兜底」';
+        _feedbackText = null;
       });
       return;
     }
+
+    final Map<String, ByokProviderProfile> serializedProfiles =
+        <String, ByokProviderProfile>{
+          for (final MapEntry<ByokProvider, ByokProviderProfile> entry
+              in _draftProfiles.entries)
+            if (entry.value.hasValues) entry.key.id: entry.value,
+          _provider.id: ByokProviderProfile(
+            baseUrl: baseUrl.isEmpty && _provider == ByokProvider.gemini
+                ? ByokProvider.gemini.defaultBaseUrl
+                : baseUrl,
+            model: model,
+          ),
+        };
 
     widget.controller.saveByokConfig(
       ByokConfig(
@@ -100,6 +146,9 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
         baseUrl: baseUrl,
         model: model,
         apiKey: apiKey,
+        providerProfiles: Map<String, ByokProviderProfile>.unmodifiable(
+          serializedProfiles,
+        ),
       ),
     );
     Navigator.of(context).pop();
@@ -108,6 +157,20 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
   void _handleSwitchToLocal() {
     widget.controller.disableByok();
     Navigator.of(context).pop();
+  }
+
+  void _handleClearCredentials() {
+    widget.controller.clearByokCredentials();
+    _draftProfiles.clear();
+    _baseUrlController.clear();
+    _modelController.clear();
+    _apiKeyController.clear();
+    setState(() {
+      _provider = ByokProvider.openaiCompatible;
+      _formResetTick += 1;
+      _errorText = null;
+      _feedbackText = '已彻底清除本地保存的 API Key 与端点配置，当前已切回本地兜底';
+    });
   }
 
   @override
@@ -186,31 +249,51 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Container(
-                        padding: const EdgeInsets.all(XzSpacing.sp3),
-                        decoration: BoxDecoration(
-                          color: xzColors.secondarySoft,
-                          borderRadius: BorderRadius.circular(XzRadius.sm),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Icon(
-                              Icons.lock_outline_rounded,
-                              size: 18,
-                              color: xzColors.onSecondarySoft,
-                            ),
-                            const SizedBox(width: XzSpacing.sp2),
-                            Expanded(
-                              child: Text(
-                                '纯端侧本地存储：你的 Key 仅保存在本机并直连所选接口，绝不上传第三方中转；未配置或网络异常时自动无缝回落本地知识库与排课引擎。',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: xzColors.onSecondarySoft,
-                                  height: 19 / 12,
+                      Semantics(
+                        identifier: 'byok-privacy-notice',
+                        container: true,
+                        child: Container(
+                          padding: const EdgeInsets.all(XzSpacing.sp3),
+                          decoration: BoxDecoration(
+                            color: xzColors.secondarySoft,
+                            borderRadius: BorderRadius.circular(XzRadius.sm),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Icon(
+                                Icons.lock_outline_rounded,
+                                size: 18,
+                                color: xzColors.onSecondarySoft,
+                              ),
+                              const SizedBox(width: XzSpacing.sp2),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      '启用远端模型后，提问上下文会包含你的身高/体重/目标/伤病限制与器材偏好，以及最近一次训练记录摘要，请按需开启。',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: xzColors.onSecondarySoft,
+                                            fontWeight: FontWeight.w600,
+                                            height: 19 / 12,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '安全边界：你的 Key 仅保存在本机并直连所选 HTTPS 接口（仅 localhost / 127.0.0.1 允许 http:// 调试），不经第三方中转；Web 端存于当前浏览器本地存储，公用设备请用后及时点击「清除已保存凭证」。',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: xzColors.onSecondarySoft,
+                                            height: 18 / 12,
+                                          ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: XzSpacing.sp4),
@@ -239,12 +322,7 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                                 selected: selected,
                                 container: true,
                                 child: InkWell(
-                                  onTap: () {
-                                    setState(() {
-                                      _provider = provider;
-                                      _errorText = null;
-                                    });
-                                  },
+                                  onTap: () => _handleSwitchProvider(provider),
                                   borderRadius: BorderRadius.circular(
                                     XzRadius.md,
                                   ),
@@ -284,7 +362,9 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                       ),
                       const SizedBox(height: XzSpacing.sp4),
                       Text(
-                        isOpenAi ? '接口地址 Base URL' : '自定义接口地址（可选，留空用官方地址）',
+                        isOpenAi
+                            ? '接口地址 Base URL（默认强制 https://）'
+                            : 'Gemini 接口地址（可选，留空用官方 https 地址）',
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -294,12 +374,18 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                         identifier: 'byok-baseurl-input',
                         container: true,
                         child: TextField(
+                          key: ValueKey<String>(
+                            'byok-baseurl-${_provider.id}-$_formResetTick',
+                          ),
                           controller: _baseUrlController,
                           keyboardType: TextInputType.url,
                           decoration: InputDecoration(
                             hintText: _provider.defaultBaseUrl,
                           ),
-                          onChanged: (_) => setState(() => _errorText = null),
+                          onChanged: (_) => setState(() {
+                            _errorText = null;
+                            _feedbackText = null;
+                          }),
                         ),
                       ),
                       const SizedBox(height: XzSpacing.sp3),
@@ -314,11 +400,17 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                         identifier: 'byok-model-input',
                         container: true,
                         child: TextField(
+                          key: ValueKey<String>(
+                            'byok-model-${_provider.id}-$_formResetTick',
+                          ),
                           controller: _modelController,
                           decoration: InputDecoration(
                             hintText: _provider.modelHint,
                           ),
-                          onChanged: (_) => setState(() => _errorText = null),
+                          onChanged: (_) => setState(() {
+                            _errorText = null;
+                            _feedbackText = null;
+                          }),
                         ),
                       ),
                       const SizedBox(height: XzSpacing.sp3),
@@ -333,6 +425,7 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                         identifier: 'byok-apikey-input',
                         container: true,
                         child: TextField(
+                          key: ValueKey<String>('byok-apikey-$_formResetTick'),
                           controller: _apiKeyController,
                           obscureText: _obscureKey,
                           decoration: InputDecoration(
@@ -348,7 +441,10 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                               ),
                             ),
                           ),
-                          onChanged: (_) => setState(() => _errorText = null),
+                          onChanged: (_) => setState(() {
+                            _errorText = null;
+                            _feedbackText = null;
+                          }),
                         ),
                       ),
                       const SizedBox(height: XzSpacing.sp3),
@@ -362,13 +458,31 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
+                      if (_feedbackText != null) ...<Widget>[
+                        const SizedBox(height: XzSpacing.sp2),
+                        Semantics(
+                          identifier: 'byok-feedback-text',
+                          container: true,
+                          child: Text(
+                            _feedbackText!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.secondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (_errorText != null) ...<Widget>[
                         const SizedBox(height: XzSpacing.sp2),
-                        Text(
-                          _errorText!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.error,
-                            fontWeight: FontWeight.w600,
+                        Semantics(
+                          identifier: 'byok-error-text',
+                          container: true,
+                          child: Text(
+                            _errorText!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.error,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -381,38 +495,62 @@ class _ByokConfigSheetState extends State<_ByokConfigSheet> {
                   XzSpacing.sp5,
                   XzSpacing.sp3,
                   XzSpacing.sp5,
-                  XzSpacing.sp5,
+                  XzSpacing.sp4,
                 ),
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: colors.outlineVariant)),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Expanded(
-                      child: Semantics(
-                        identifier: 'byok-disable-button',
-                        button: true,
-                        container: true,
-                        child: FilledButton.tonal(
-                          onPressed: _handleSwitchToLocal,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: colors.surfaceContainerHigh,
-                            foregroundColor: colors.onSurface,
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Semantics(
+                            identifier: 'byok-disable-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton.tonal(
+                              onPressed: _handleSwitchToLocal,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: colors.surfaceContainerHigh,
+                                foregroundColor: colors.onSurface,
+                              ),
+                              child: const Text('切回本地兜底'),
+                            ),
                           ),
-                          child: const Text('切回本地兜底'),
                         ),
-                      ),
+                        const SizedBox(width: XzSpacing.sp3),
+                        Expanded(
+                          child: Semantics(
+                            identifier: 'byok-save-button',
+                            button: true,
+                            container: true,
+                            child: FilledButton(
+                              onPressed: _handleSave,
+                              child: const Text('保存并启用'),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: XzSpacing.sp3),
-                    Expanded(
-                      child: Semantics(
-                        identifier: 'byok-save-button',
-                        button: true,
-                        container: true,
-                        child: FilledButton(
-                          onPressed: _handleSave,
-                          child: const Text('保存并启用'),
+                    const SizedBox(height: XzSpacing.sp2),
+                    Semantics(
+                      identifier: 'byok-clear-credentials-button',
+                      button: true,
+                      container: true,
+                      child: TextButton.icon(
+                        onPressed: _handleClearCredentials,
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.error,
+                          minimumSize: const Size(double.infinity, 40),
                         ),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('清除已保存凭证'),
                       ),
                     ),
                   ],

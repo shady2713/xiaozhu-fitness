@@ -298,6 +298,7 @@ class CoachController extends ChangeNotifier {
         exerciseContextNote: activeContext == null
             ? null
             : '${activeContext.exerciseName}（主练${activeContext.muscleGroupLabel}，器材：${activeContext.equipmentSummary}）',
+        latestWorkoutSummary: _buildLatestWorkoutSummary(recentFeeling),
       );
       if (remote != null) {
         return CoachMessage(
@@ -322,6 +323,26 @@ class CoachController extends ChangeNotifier {
     );
   }
 
+  String? _buildLatestWorkoutSummary(String? recentFeeling) {
+    if (_shell.workoutLogs.isEmpty) {
+      return null;
+    }
+    final WorkoutLog latest = _shell.workoutLogs.first;
+    final String feelingCode = latest.feeling ?? recentFeeling ?? '';
+    final String feelingLabel = switch (feelingCode) {
+      'easy' => '轻松',
+      'right' => '刚好',
+      'tired' => '偏累',
+      _ => '未填写',
+    };
+    final String exerciseNames = latest.exerciseIds.isEmpty
+        ? '未记录具体动作'
+        : latest.exerciseIds
+              .map((String id) => ExerciseCatalog.byId(id)?.name ?? id)
+              .join('、');
+    return '课表「${latest.sessionTitle}」（${latest.dateIso}），实际时长 ${latest.durationMinutes} 分钟，完成 ${latest.completedSets} 组，体感：$feelingLabel，动作：$exerciseNames，当前连续打卡 ${_shell.streakDays} 天';
+  }
+
   CoachMessage _buildDeterministicLocalReply({
     required String query,
     required UserProfile profile,
@@ -331,7 +352,7 @@ class CoachController extends ChangeNotifier {
     required bool planRequest,
     required List<KnowledgeRetrievalHit> ragHits,
   }) {
-    if (RegExp(r'复盘|刚才的训练|本次训练').hasMatch(query) &&
+    if (CoachGuardrail.isWorkoutReviewQuery(query) &&
         _shell.workoutLogs.isNotEmpty) {
       final WorkoutLog latest = _shell.workoutLogs.first;
       final String feelingCode = latest.feeling ?? recentFeeling ?? '';
